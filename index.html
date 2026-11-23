@@ -942,7 +942,9 @@ if(MODE!=='server'){(function(){var raw=lsGet(KEYS.draft);if(!raw)return;try{var
 var sess=null;try{sess=JSON.parse(ssGet(KEYS.ui)||'null');ssDel(KEYS.ui)}catch(e){}
 
 var TY={};
-function rebuildTypes(){TY={};BUILTIN.forEach(function(t){TY[t.id]=t});S.types.forEach(function(t){TY[t.id]=t})}
+function rebuildTypes(){TY={};BUILTIN.forEach(function(t){TY[t.id]=t});S.types.forEach(function(t){TY[t.id]=t});
+  /* 외근·교육처럼 병원 밖에서 일한 날도 돌아와서 야간을 할 수 있어요: 한 칸에 'T1N'(외근+야간)으로 같이 넣어요 */
+  S.types.forEach(function(t){if(t.kind!=='out')return;var id=t.id+'N';if(TY[id])return;TY[id]={id:id,name:t.name+'+야간',short:t.short+'야',kind:'out',time:t.time==='pm'?'pm':'full',night:true,base:t.id,color:t.color,desc:t.name+' 다녀와서 야간 진료 근무'}})}
 rebuildTypes();
 function allTypes(){return BUILTIN.slice(0,4).concat(BUILTIN.slice(4),S.types)}
 
@@ -1010,10 +1012,11 @@ function span(code,d,a){var t=TY[code];if(!t||d.type==='closed'||(t.kind!=='in'&
   if(a){from+=a.l||0;to-=a.e||0}to=Math.max(from,to);if(g&&(g[1]<=from||g[0]>=to))g=null;return {from:from,to:to,gap:g,nt:nt,t:t}}
 function seg(code,d,a){var s=span(code,d,a);if(!s)return null;var m=d.mm,from=s.from,to=s.to,g=s.gap;
   function ov(x,y){var o=Math.max(0,Math.min(y,to)-Math.max(x,from));if(g)o-=Math.max(0,Math.min(y,to,g[1])-Math.max(x,from,g[0]));return o}
-  var am=ov(m.amS,m.amE),pm=ov(m.pmS,m.pmE),n=s.nt?ov(m.ntS,m.ntE):0;return {am:am,pm:pm,nt:n,min:am+pm+n,inside:s.t.kind==='in'}}
+  var am=ov(m.amS,m.amE),pm=ov(m.pmS,m.pmE),n=s.nt?ov(m.ntS,m.ntE):0;return {am:am,pm:pm,nt:n,min:am+pm+n,inside:s.t.kind==='in',outN:!!s.t.base}}
 function cntRule(len,got){if(len<=0||got<=0)return 0;var r=S.rules.partial;if(r==='any')return 1;if(r==='full')return got>=len?1:0;return got*2>=len?1:0}
 function pres(code,d,a){if(!a&&d.pc[code])return d.pc[code];var x=seg(code,d,a),m=d.mm,r=[0,0,0];
   if(x&&x.inside)r=[d.hasAM?cntRule(m.amE-m.amS,x.am):0,d.hasPM?cntRule(m.pmE-m.pmS,x.pm):0,d.night?cntRule(m.ntE-m.ntS,x.nt):0];
+  else if(x&&x.outN)r=[0,0,d.night?cntRule(m.ntE-m.ntS,x.nt):0];
   if(!a)d.pc[code]=r;return r}
 function mins(code,d,a){var x=seg(code,d,a);return x?x.min:0}
 function adjOf(ro,p,iso,code){var t=TY[code];if(!t||(t.kind!=='in'&&t.kind!=='out'))return null;var c=ro.adj&&ro.adj[p.id]&&ro.adj[p.id][iso];
@@ -1029,11 +1032,11 @@ function mdShort(iso){var q=parts(iso);return q[1]+'/'+q[2]}
 function isWork(code){var t=TY[code];return !!t&&(t.kind==='in'||t.kind==='out')}
 function countsTarget(code){var t=TY[code];return !!t&&t.kind!=='off'}
 function leaveAmt(code){return code==='V'?1:(code==='HA'||code==='HP'||code==='HN')?0.5:isQ(code)?0.25:0}
-function isNightCode(v){var t=TY[v];return v==='N'||v==='HN'||!!(t&&t.q&&t.night)}
-/* a cell that can carry 야간 on top of a leave part: N, HA/HN, Q1~4/Q1N~Q4N → {l: leave part or '', n: night} */
-function nPart(v){if(v==='N')return {l:'',n:true};if(v==='HA')return {l:'HA',n:false};if(v==='HN')return {l:'HA',n:true};var t=TY[v];if(t&&t.q)return {l:'Q'+t.q,n:!!t.night};return null}
+function isNightCode(v){var t=TY[v];return v==='N'||v==='HN'||!!(t&&t.night&&(t.q||t.base))}
+/* a cell that can carry 야간 on top of another part: N, HA/HN, Q1~4/Q1N~Q4N, 외근·교육(T1)/T1N → {l: the other part or '', n: night} */
+function nPart(v){if(v==='N')return {l:'',n:true};if(v==='HA')return {l:'HA',n:false};if(v==='HN')return {l:'HA',n:true};var t=TY[v];if(t&&t.q)return {l:'Q'+t.q,n:!!t.night};if(t&&t.kind==='out'&&!BUILTIN_IDS[v])return t.base?{l:t.base,n:true}:{l:v,n:false};return null}
 function nComp(l,n){return n?(l==='HA'?'HN':l+'N'):l}
-/* the leave part of a combined cell (HN → HA, Q1N → Q1), otherwise the code itself */
+/* the leave (or 외근) part of a combined cell (HN → HA, Q1N → Q1, T1N → T1), otherwise the code itself */
 function leavePart(v){var P=nPart(v);return P&&P.n&&P.l?P.l:v}
 function isCombo(v){var P=nPart(v);return !!(P&&P.n&&P.l)}
 function needOf(team,d){if(d.type==='closed')return 0;var x=team.need.dow&&team.need.dow[d.dow];if(x&&x.d!==undefined)return x.d;return d.type==='half'?team.need.half:team.need.full}
@@ -1437,7 +1440,7 @@ function hShort(m){var h=Math.floor(m/60),mm=m%60;return h+(mm?':'+(mm<10?'0':''
 function calVisDef(p,d){return !p.calHide||(p.calShow||[]).indexOf(d.dow)>=0}
 function calVis(ro,p,iso,d){var o=ro.vis&&ro.vis[p.id]&&ro.vis[p.id][iso];return o==='s'?true:o==='h'?false:calVisDef(p,d)}
 /* 시간 표시를 끈 사람은 평소와 다른 날(반차·조퇴·야간·교육 등)만 시간을 보여요 */
-function workTag(ro,t,p,iso,d,v,sp0){var tp=TY[v],sp=workSpan(v,d,adjOf(ro,p,iso,v));if(!sp)return '';
+function workTag(ro,t,p,iso,d,v,sp0){if(TY[v]&&TY[v].base)v=TY[v].base;var tp=TY[v],sp=workSpan(v,d,adjOf(ro,p,iso,v));if(!sp)return '';
   var u=p.calNoT?workSpan('W',d,adjOf(EMPTY_RO,p,iso,'W')):null,same=u&&tp.kind==='in'&&!sp.gap&&u.from===sp.from&&u.to===sp.to;
   var s=same?'':(tp.kind==='out'?tp.name+' ':'')+(sp.gap?hShort(sp.from)+'~'+hShort(sp.gap[0])+'·'+hShort(sp.gap[1])+'~'+hShort(sp.to):hShort(sp.from)+'~'+hShort(sp.to));
   var f=sp0&&sp0.info[p.id];if(f){var A=f.hv.am?f.A:'',B=f.hv.pm?f.B:'',nm=function(id){var x=postById(t,id);return x?x.name:''};
@@ -1459,7 +1462,7 @@ function adjText(v,d,ro,p,iso){var c=isWork(v)&&ro.adj&&ro.adj[p.id]&&ro.adj[p.i
 function secItems(sec,iso,d,teams,Y){var out=[];
   if(sec.k==='night'){if(d.dow!==0&&!d.night&&nightUsual(d.dow))out.push('<span class="it nonight">야간없음</span>');
     teams.forEach(function(t){var ro=roster(ui.ym,t.id);t.staff.forEach(function(p){var v=cellCode(ro,p.id,iso);if(!v)return;
-    if((d.dow===0&&isWork(v)&&TY[v].kind==='in')||(isNightCode(v)&&d.night))out.push(nameItem(p.name,noteOf(ro,p.id,iso),v==='HN'?'오후·야간':isQ(v)&&qGap(TY[v],d)?'반반 '+hmRange(qGap(TY[v],d))+' 쉼':''))})});return out}
+    if((d.dow===0&&isWork(v)&&TY[v].kind==='in')||(isNightCode(v)&&d.night))out.push(nameItem(p.name,noteOf(ro,p.id,iso),v==='HN'?'오후·야간':isQ(v)&&qGap(TY[v],d)?'반반 '+hmRange(qGap(TY[v],d))+' 쉼':TY[v].base?esc(TY[TY[v].base].name)+' 후':''))})});return out}
   if(sec.k==='off'&&sec.work){var t=sec.t,ro=roster(ui.ym,t.id),sp0=postsOf(t).length?placeSplit(t,iso):null;if(d.dow===0)return out;
     t.staff.forEach(function(p){var v=cellCode(ro,p.id,iso);if(!v||absOf(p,iso))return;
       if(isWork(v)){if(calVis(ro,p,iso,d))out.push(nameItem(p.name,noteOf(ro,p.id,iso),esc(workTag(ro,t,p,iso,d,v,sp0))));return}
@@ -1470,7 +1473,7 @@ function secItems(sec,iso,d,teams,Y){var out=[];
     if(sec.k==='leave'){if(leaveAmt(v))out.push(nameItem(p.name,nt,leaveTag(v,Y[p.id+'|'+iso],iso)));else if(isWork(v)&&gr(ro,p.id,iso)==='P')out.push(nameItem(p.name,nt,'휴무희망','req'));return}
     if(sec.k==='etc'){var tp=TY[v],tx=adjText(v,d,ro,p,iso);
       if(v==='OT'){out.push(nameItem(p.name,nt,'OT 하루 ('+hLong(otUse(ro,p,iso))+')','',true));return}
-      if(!BUILTIN_IDS[v]){out.push(nameItem(p.name,nt,esc(tp.name)+(tx?' '+tx:''),'',true));return}
+      if(!BUILTIN_IDS[v]){out.push(nameItem(p.name,nt,esc((tp.base?TY[tp.base]:tp).name)+(tx?' '+tx:''),'',true));return}
       if(tx){out.push(nameItem(p.name,nt,tx+adjSrcLabel(ro,p,iso),'',true));return}
       if(nt&&v==='W'&&d.dow!==0)out.push(nameItem(p.name,nt))}})});
   return out}
@@ -1509,7 +1512,7 @@ function calendarView(ym,teams){var dates=monthDates(ym),secs=calSections(ym,tea
   h+='<p class="hint">이름 옆 괄호는 메모예요. 연차 옆 Y숫자는 올해 쓴 연차를 그날까지 센 수예요. 이 프로그램을 쓰기 전에 쓴 연차는 ‘팀·직원’의 ‘앞서 쓴 연차’에 넣으면 이어서 세요.</p>';
   return h}
 function cellDesc(ro,p,iso,d){if(absOf(p,iso))return (p.abs.why||'휴직')+' 중';var raw=rawCode(ro,p.id,iso),v=cellCode(ro,p.id,iso);if(!v)return d.type==='closed'?'휴진':'근무 없는 요일';var t=TY[v],sp=workSpan(v,d,adjOf(ro,p,iso,v));
-  if(!sp)return t.name;if(t.q){var g=qGap(t,d);if(g)return t.name+' · '+fmtHM(g[0])+'~'+fmtHM(g[1])+' 쉼 · '+(sp.gap?'근무 '+fmtHM(sp.from)+'~'+fmtHM(sp.to):g[1]>=sp.to?fmtHM(sp.to)+' 퇴근':fmtHM(sp.from)+' 출근')}var pu=pOn(p,iso);return t.name+' '+fmtHM(sp.from)+'~'+fmtHM(sp.to)+(t.kind==='out'?' · 병원 밖':'')+(pu!==p&&(pu.early!==(p.early||0)||pu.late!==(p.late||0))?(pu.dow?' · '+DOWK[d.dow]+'요일 근무시간':' · 기간별 근무시간'):'')+(raw?'':' · 기본')}
+  if(!sp)return t.name;if(t.q){var g=qGap(t,d);if(g)return t.name+' · '+fmtHM(g[0])+'~'+fmtHM(g[1])+' 쉼 · '+(sp.gap?'근무 '+fmtHM(sp.from)+'~'+fmtHM(sp.to):g[1]>=sp.to?fmtHM(sp.to)+' 퇴근':fmtHM(sp.from)+' 출근')}var pu=pOn(p,iso);return t.name+' '+fmtHM(sp.from)+'~'+fmtHM(sp.to)+(t.kind==='out'?(t.base?' · 낮엔 병원 밖':' · 병원 밖'):'')+(pu!==p&&(pu.early!==(p.early||0)||pu.late!==(p.late||0))?(pu.dow?' · '+DOWK[d.dow]+'요일 근무시간':' · 기간별 근무시간'):'')+(raw?'':' · 기본')}
 var lastWide=true;
 /* how many days this person works (or takes paid leave) in the Mon–Sun week of a day, against their weekly target */
 function weekInfo(p,tid,iso){var mk=mondayOf(iso),F=[],n=0;for(var i=0;i<7;i++)F.push(addDays(mk,i));
@@ -1608,7 +1611,7 @@ function secEditor(iso,secId,teams,Y){var d=di(iso),sec=calSections(ui.ym,teams)
   if(k==='etc'){Tl.forEach(function(t){var ro=roster(ui.ym,t.id),ed=canTeam(t.id),tmp='';
       t.staff.forEach(function(p){if(absOf(p,iso))return;var v=cellCode(ro,p.id,iso);if(!v&&ui.etcAdd!==p.id)return;var tx=adjText(v,d,ro,p,iso),custom=v&&(!BUILTIN_IDS[v]||v==='OT'||v==='OTD'),nt=noteOf(ro,p.id,iso),inside=custom||tx||(nt&&v==='W')||ui.etcAdd===p.id||(ui.adjSrc&&ui.adjSrc.s===p.id&&ui.adjSrc.d===iso);
         if(inside){inner+='<div class="pk-row etc"><div class="pk-top"><b>'+esc(p.name||'이름 없음')+'</b><span class="pk-sub">'+esc(custom?TY[v].name+(tx?' '+tx:''):tx?tx+adjSrcLabel(ro,p,iso):(isWork(v)?'근무':TY[v]?TY[v].name:''))+'</span><span class="pk-sub ot-left">'+otLeftText(p)+'</span>'+(ed?'<button class="btn small" data-act="etcRm" data-k="'+p.id+'" data-t="'+t.id+'">빼기</button>':'')+'</div>';
-          if(ed){inner+='<div class="pk-ctl">'+(isWork(v)||v==='OT'||v==='OTD'?adjSelect(ro,p,t.id,iso):'')+S.types.map(function(tp){var on=v===tp.id;return '<button class="qp'+(on?' c-'+tp.color:'')+'" id="qp-'+p.id+'-'+tp.id+'" data-qp="'+tp.id+'" data-s="'+p.id+'" data-t="'+t.id+'" data-d="'+iso+'" aria-pressed="'+on+'" title="'+esc(tp.name)+'">'+esc(tp.short)+'</button>'}).join('')+'</div>'+(isWork(v)?adjSrcEditor(ro,p,t.id,iso):v==='OTD'?otdSrcEditor(ro,p,t.id,iso):'')+noteIn(p,t,ro,iso)}
+          if(ed){inner+='<div class="pk-ctl">'+(isWork(v)||v==='OT'||v==='OTD'?adjSelect(ro,p,t.id,iso):'')+S.types.map(function(tp){var on=leavePart(v)===tp.id;return '<button class="qp'+(on?' c-'+tp.color:'')+'" id="qp-'+p.id+'-'+tp.id+'" data-qp="'+tp.id+'" data-s="'+p.id+'" data-t="'+t.id+'" data-d="'+iso+'" aria-pressed="'+on+'" title="'+esc(tp.name)+'">'+esc(tp.short)+'</button>'}).join('')+'</div>'+(isWork(v)?adjSrcEditor(ro,p,t.id,iso):v==='OTD'?otdSrcEditor(ro,p,t.id,iso):'')+noteIn(p,t,ro,iso)}
           else if(nt)inner+='<span class="pk-sub">('+esc(nt)+')</span>';
           inner+='</div>'}
         else if(ed&&isWork(v))tmp+='<button class="pill" id="pk-'+p.id+'" data-act="etcAdd" data-k="'+p.id+'">'+esc(p.name||'이름 없음')+'</button>'});
@@ -1700,7 +1703,7 @@ function awayName(a,part){return '<span class="pn'+(part?' part':'')+'">'+esc(a.
 function placeSplit(t,iso){var ro=roster(iso.slice(0,7),t.id),d=di(iso),by={},cnt={},free=[],away=[],part=[],info={};postsOf(t).forEach(function(x){by[x.id]=[];cnt[x.id]={am:0,pm:0}});
   var R={by:by,cnt:cnt,free:free,away:away,part:part,info:info,ro:ro,d:d,iso:iso};if(d.type==='closed')return R;
   t.staff.forEach(function(p){if(absOf(p,iso))return;var v=cellCode(ro,p.id,iso);
-    if(!workIn(ro,p,iso)){if(p.pt&&!v)return;away.push({p:p,why:v?TY[v].name:(avOn(p,iso).indexOf(d.dow)<0?'정기 휴무':'휴무')});return}
+    if(!workIn(ro,p,iso)){if(p.pt&&!v)return;away.push({p:p,why:v?TY[TY[v].base||v].name:(avOn(p,iso).indexOf(d.dow)<0?'정기 휴무':'휴무')});return}
     var hv=halves(ro,p,iso),q=placePair(t,ro,p,iso),A=hv.am?q.am:'',B=hv.pm?q.pm:'',pw=partWhy(ro,p,iso),both=hv.am&&hv.pm;info[p.id]={hv:hv,q:q,A:A,B:B};
     if(pw)part.push({p:p,why:pw});
     if(!hv.am&&!hv.pm){if(!pw)away.push({p:p,why:'시간 조정'});return}
@@ -1755,7 +1758,7 @@ function weekBoard(t,days){var posts=postsOf(t),ed=canTeam(t.id),sp={},HL={am:'�
   return h+'</tr></tbody></table></div>'}
 /* 근무표에서 야간인 사람(그 팀): 배치표의 '야간' 줄 */
 function nightOf(t,iso,d){if(!d.night)return [];var ro=roster(iso.slice(0,7),t.id);return t.staff.filter(function(p){var v=cellCode(ro,p.id,iso);return !!v&&isNightCode(v)&&!absOf(p,iso)})}
-function nightTag(ro,p,iso){var v=cellCode(ro,p.id,iso),nt=noteOf(ro,p.id,iso);return [v==='HN'?'오후·야간':'',nt?'('+nt+')':''].filter(Boolean).join(' ')}
+function nightTag(ro,p,iso){var v=cellCode(ro,p.id,iso),nt=noteOf(ro,p.id,iso),tp=TY[v];return [v==='HN'?'오후·야간':tp&&tp.base?TY[tp.base].name+' 후':'',nt?'('+nt+')':''].filter(Boolean).join(' ')}
 function nightShort(t,d,n){var need=nightNeed(t,d);return need&&n<need?(n?(need-n)+'명 부족':'비어 있음'):''}
 /* 이 주에 이 팀의 야간 줄이 필요한지: 야간 필요 인원이 있거나, 누가 야간이면 (원장처럼 야간이 없는 팀은 줄을 안 보여요) */
 function nightWeek(t,days){return days.some(function(iso){var d=di(iso);return d.night&&(nightNeed(t,d)>0||nightOf(t,iso,d).length>0)})}
@@ -1978,7 +1981,8 @@ function canAtt(x){return !!x&&(isAdmin()||(!!x.t&&canTeam(x.t.id)))&&!ui.ro}
 function regEnd(d){var r=attRule();if(d.night)return toMin(r.nEnd);if(d.dow===6)return toMin(r.sEnd);if(d.custom)return toMin(d.h.end);return toMin(r.wEnd)}
 function dutMin(iso,t){var r=attRule(),over=toMin(t)-regEnd(di(iso));if(!hm(t)||over<=0)return 0;return (r.round==='near'?Math.round(over/5)*5:Math.ceil(over/5)*5)+r.bonus}
 /* when the roster expects someone in (근무·야간·반차), using the 근태 regular end times */
-function planSpan(v,d,a){var t=TY[v];if(!t||t.kind!=='in'||d.type==='closed')return null;var h=d.h,st=toMin(h.start),dayE=d.night?toMin(h.end):regEnd(d),nE=toMin(attRule().nEnd),ls=h.lunch?toMin(h.ls):null,le=h.lunch?toMin(h.le):null;
+function planSpan(v,d,a){var t=TY[v];if(t&&t.base&&t.night&&d.night&&d.type!=='closed'){var dE0=toMin(d.h.end),nE0=toMin(attRule().nEnd)-((a&&a.e)||0);return {from:dE0,to:Math.max(dE0,nE0),gap:null,outN:true}}
+  if(!t||t.kind!=='in'||d.type==='closed')return null;var h=d.h,st=toMin(h.start),dayE=d.night?toMin(h.end):regEnd(d),nE=toMin(attRule().nEnd),ls=h.lunch?toMin(h.ls):null,le=h.lunch?toMin(h.le):null;
   var from=st,to=(t.night&&d.night)?nE:dayE;if(t.time==='pm')from=le!==null?le:Math.round((st+dayE)/2);if(t.time==='am')to=ls!==null?ls:Math.round((st+dayE)/2);
   var g=qGap(t,d),ntd=!!(t.night&&d.night);if(g){if(t.q===1||(t.q===3&&!d.hasAM))from=g[1];if(!ntd&&(t.q===4||(t.q===2&&!d.hasPM)))to=g[0]}
   if(a){from+=a.l||0;to-=a.e||0}return {from:from,to:Math.max(from,to),gap:g&&g[0]>from&&g[1]<to?g:null}}
@@ -1992,7 +1996,7 @@ function attDay(x,iso,A){var p=x.p,t=x.t,d=di(iso),ro=t?roster(iso.slice(0,7),t.
   /* 반반차 in the middle of the day: the fingerprint only has first in / last out, so take the 2 hours off back out */
   if(plan&&plan.gap&&i!==null&&o!==null)X.work=Math.max(0,X.work-Math.max(0,Math.min(o,plan.gap[1])-Math.max(i,plan.gap[0])));
   if(d.night){var dE=toMin(d.h.end),nE=toMin(rule.nEnd),nmin=Math.max(0,nE-dE);
-    if(has){if(o!==null&&(i===null||i<dE)){if(o>=nE-10)X.night=nmin;else if(o-dE>=60)X.night=Math.min(nmin,Math.floor((o-dE)/30)*30)}}
+    if(has){if(o!==null&&(i===null||i<dE||(plan&&plan.outN&&i<nE))){if(o>=nE-10)X.night=nmin;else if(o-dE>=60)X.night=Math.min(nmin,Math.floor((o-dE)/30)*30)}}
     else if(isNightCode(v))X.night=nmin}
   if(f&&f.n!==undefined)X.night=f.n;
   /* 근태를 받지 않는 화면(직원·팀장, 또는 관리자가 아직 안 연 달): 관리자가 지문 기록으로 정해 둔 야간 시간을 써요 */
@@ -2609,7 +2613,7 @@ app.addEventListener('click',function(e){
   case 'otdNight':(function(){var tid=t.dataset.t;if(!canTeam(tid))return;var iso=t.dataset.d,ro=roster(ui.ym,tid,true),s=otdSrc(ro.adj[k]&&ro.adj[k][iso],di(iso)),n=(s?s.n:[]).slice(),nd=t.dataset.n,i=n.indexOf(nd);
     if(i>=0)n.splice(i,1);else n.push(nd);n.sort();setOtdSrc(k,tid,iso,n);render();var el=document.getElementById('on-'+k+'-'+nd);if(el)el.focus()})();break;
   case 'etcAdd':ui.etcAdd=k;render();(function(){var el=document.getElementById('adj-'+k);if(el)el.focus()})();break;
-  case 'etcRm':(function(){var tid=t.dataset.t;if(!canTeam(tid))return;var ro=roster(ui.ym,tid,true),iso=ui.selDay,v=rawCode(ro,k,iso);setIn(ro.adj,k,iso,'');setIn(ro.notes,k,iso,'');if(v&&(!BUILTIN_IDS[v]||v==='OT'||v==='OTD')){setIn(ro.cells,k,iso,'');setIn(ro.locks,k,iso,'')}if(ui.etcAdd===k)ui.etcAdd=null;dRoster(ui.ym,tid);render()})();break;
+  case 'etcRm':(function(){var tid=t.dataset.t;if(!canTeam(tid))return;var ro=roster(ui.ym,tid,true),iso=ui.selDay,v=rawCode(ro,k,iso);setIn(ro.adj,k,iso,'');setIn(ro.notes,k,iso,'');if(v&&TY[v].base){setIn(ro.cells,k,iso,'N');setIn(ro.locks,k,iso,1)}else if(v&&(!BUILTIN_IDS[v]||v==='OT'||v==='OTD')){setIn(ro.cells,k,iso,'');setIn(ro.locks,k,iso,'')}if(ui.etcAdd===k)ui.etcAdd=null;dRoster(ui.ym,tid);render()})();break;
   case 'dayStep':(function(){var ds=monthDates(ui.ym),i=ds.indexOf(ui.selDay)+(+k);if(i>=0&&i<ds.length){ui.selDay=ds[i];render();var b=document.querySelector('[data-act="dayStep"][data-k="'+k+'"]');if(b&&!b.disabled)b.focus()}})();break;
   case 'stMove':(function(){var L=staffLoc(k);if(!L||!canTeam(L.team.id))return;var a=L.team.staff,i=a.indexOf(L.p),j=i+(+t.dataset.dir);if(j<0||j>=a.length)return;a.splice(i,1);a.splice(j,0,L.p);dTeam(L.team.id);render()})();break;
   case 'perEdit':ui.perEdit=ui.perEdit===k?null:k;render();(function(){var el=document.getElementById('per-'+k+'-from');if(el&&ui.perEdit)el.focus()})();break;
@@ -2946,7 +2950,7 @@ function printDoc(ym){var dates=monthDates(ym),teams=visibleTeams().filter(funct
   var colors={work:['#DCEEE7','#155240'],night:['#E3E5F6','#3B468E'],halfnight:['#E3E5F6','#3B468E'],otuse:['#ECE2F7','#5A3590'],otd:['#ECE2F7','#5A3590'],sub:['#D6EEF4','#105D70'],leave:['#FAEDD2','#94600A'],halfam:['#FAEDD2','#94600A'],halfpm:['#FAEDD2','#94600A'],q1:['#FAEDD2','#94600A'],q2:['#FAEDD2','#94600A'],q3:['#FAEDD2','#94600A'],q4:['#FAEDD2','#94600A'],qn1:['#E3E5F6','#3B468E'],qn2:['#E3E5F6','#3B468E'],qn3:['#E3E5F6','#3B468E'],qn4:['#E3E5F6','#3B468E'],off:['#FFDCC8','#A63F12'],blue:['#DDE8FA','#1F4E9C'],violet:['#ECE2F7','#5A3590'],rose:['#F8DFE6','#982B4A'],cyan:['#D6EEF4','#105D70'],lime:['#E7EFD0','#4C5E12'],slate:['#E3E7EA','#3D4A55']};
   var css='@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#17211E;margin:14px}h1{font-size:16px;margin:0 0 2px}p{margin:0 0 8px;font-size:10.5px;color:#55615C}table{border-collapse:collapse;width:100%;font-size:9.5px;table-layout:fixed}th,td{border:1px solid #C9D2CE;text-align:center;padding:2px 0;height:20px;overflow:hidden;white-space:nowrap}th.n,td.n{width:80px;text-align:left;padding-left:4px}th.s,td.s{width:32px}td small{display:block;font-size:7px;line-height:1;font-weight:600}td.n small{font-size:8px;font-weight:400;color:#55615C}.sat{color:#2352B0}.sun{color:#C2392D}.x{background:#EEF1EF}.g td{background:#F2F5F3;font-weight:600;text-align:left;padding-left:4px}.t td{font-weight:600}.short{color:#C2392D;background:#FBE2DE}.leg{margin-top:6px;font-size:10px;color:#55615C}';
   Object.keys(TY).forEach(function(k){var t=TY[k],c=colors[t.color]||colors.slate;css+='.k-'+k+'{background:'+c[0]+';color:'+c[1]+';font-weight:600}'});
-  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' '+ymLabel(ym)+' 근무표')+'</title>'+FONT_LINK+'<style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' · '+ymLabel(ym)+' 근무표'+(ui.team!=='all'?' · '+esc((teamById(ui.team)||{}).name||''):'')+'</h1><p>'+allTypes().filter(function(t){return !t.q}).map(function(t){return esc(t.short+' '+t.name)}).join(' · ')+' · 반반 반반차(전앞·전뒤 = 오전 앞·뒤 2시간, 후앞·후뒤 = 오후 앞·뒤 2시간) · 반반야 반반차+야간 · 조1.5 = 1시간 30분 일찍 퇴근 · 늦1 = 1시간 늦게 출근 · 회색 칸은 휴진·공휴일</p><table><thead><tr><th class="n">이름</th>';
+  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' '+ymLabel(ym)+' 근무표')+'</title>'+FONT_LINK+'<style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' · '+ymLabel(ym)+' 근무표'+(ui.team!=='all'?' · '+esc((teamById(ui.team)||{}).name||''):'')+'</h1><p>'+allTypes().filter(function(t){return !t.q}).map(function(t){return esc(t.short+' '+t.name)}).join(' · ')+' · 반반 반반차(전앞·전뒤 = 오전 앞·뒤 2시간, 후앞·후뒤 = 오후 앞·뒤 2시간) · 반반야 반반차+야간'+S.types.filter(function(t){return t.kind==='out'}).map(function(t){return ' · '+esc(t.short+'야 '+t.name+' 다녀와서 야간')}).join('')+' · 조1.5 = 1시간 30분 일찍 퇴근 · 늦1 = 1시간 늦게 출근 · 회색 칸은 휴진·공휴일</p><table><thead><tr><th class="n">이름</th>';
   dates.forEach(function(iso){var d=di(iso),c=d.dow===6?'sat':(d.dow===0||d.hol)?'sun':'';h+='<th class="'+c+'">'+d.day+'<br>'+DOWK[d.dow]+'</th>'});
   h+='<th class="s">근무</th><th class="s">야간</th><th class="s">연차</th></tr></thead><tbody>';
   teams.forEach(function(team){var ro=roster(ym,team.id);h+='<tr class="g"><td colspan="'+(dates.length+4)+'">'+esc(team.name)+(leaderNames(team)?' (팀장 '+esc(leaderNames(team))+')':'')+'</td></tr>';
