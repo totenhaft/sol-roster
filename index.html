@@ -848,6 +848,18 @@ input[type=date]{height:34px;border:1px solid var(--line);border-radius:8px;back
 .sdel-p.on{border-color:var(--danger);background:var(--danger-soft);color:var(--danger);font-weight:600}
 .sdel-p:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sdel-ok{margin-top:10px}.sdel-ok ul{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6}
+
+/* OT: 수납 OT(급여 제외·이월) / 추가근무·야간 OT(급여 정산) */
+.ledger th.otc small,.ledger td.otc small{display:block;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap}
+.ledger td.otc b{white-space:nowrap}
+.ledger .otc.pay{background:color-mix(in srgb,var(--warn-soft) 45%,transparent)}
+.otg{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:14px 0 6px;font-size:14px}
+.otg small{font-size:12px;font-weight:400;color:var(--muted)}
+.lvleft.pay{background:var(--warn-soft)}.lvleft.pay b{color:var(--warn)}
+.ottag{display:inline-block;padding:0 6px;border-radius:999px;background:var(--accent-soft);color:var(--work-ink);font-size:10.5px;font-weight:600;vertical-align:1px}
+.ottag.pay{background:var(--warn-soft);color:var(--warn)}
+.otfrom{display:block;font-size:11px}
+.att-tbl th.grp{text-align:center;font-size:12px;border-bottom:1px solid var(--line)}
 </style>
 <div id="app"></div>
 <script src="config.js"></script>
@@ -1937,7 +1949,12 @@ function adjNights(ro,p,iso){var v=cellCode(ro,p.id,iso);if(v==='OTD'){var s=otd
 var NSC={};
 function nightSubMap(pid){if(NSC[pid])return NSC[pid];var m={};Object.keys(S.sched).forEach(function(ym){Object.keys(S.sched[ym]).forEach(function(tid){var R=S.sched[ym][tid],a=R.adj&&R.adj[pid],cl=(R.cells&&R.cells[pid])||{};if(a)Object.keys(a).forEach(function(iso){if(a[iso].d&&cl[iso]!=='OTD')return;(a[iso].n||[]).forEach(function(n){if(!m[n])m[n]=iso})})})});return NSC[pid]=m}
 function personX(p){var L=staffLoc(p.id);return {p:p,t:L?L.team:null}}
-function otMonth(p,ym){var L=ledgerAt(personX(p),ym);return {earn:L.man+L.dut+L.nightOT,use:L.use,man:L.man,dut:L.dut,night:L.nightOT}}
+function otMonth(p,ym){var L=ledgerAt(personX(p),ym);return {earn:L.man+L.dut+L.nightOT,use:L.use,man:L.man,dut:L.dut,night:L.nightOT,L:L}}
+/* 수납 OT(급여 제외·이월) 칸과 추가근무·야간 OT(월말 급여 정산) 칸 */
+function otDutCell(L,mo){var nx=mo===12?1:mo+1,end=L.bankEnd,parts=[];if(L.start)parts.push('지난달 '+(L.start<0?'−'+hLong(-L.start):hLong(L.start)));if(L.dut)parts.push('+'+hLong(L.dut));if(L.useBank)parts.push('−'+hLong(L.useBank));
+  return '<td class="num otc" title="'+esc('수납 OT: 지난달에서 넘어옴 '+fmtMin(L.start)+' · '+mo+'월 생김 '+hLong(L.dut||0)+' · '+mo+'월 씀 '+hLong(L.useBank||0)+' → '+nx+'월로 '+fmtMin(end))+'"><b'+(end<0?' class="bad"':'')+'>'+(end<0?'미리 씀 '+hLong(-end):end?hLong(end):'–')+'</b>'+(parts.length?'<small>'+parts.join(' ')+'</small>':'')+'</td>'}
+function otPayCell(L,rate){var parts=[];if(L.payEarn)parts.push('+'+hLong(L.payEarn));if(L.payUsed)parts.push('−'+hLong(L.payUsed));
+  return '<td class="num otc pay" title="'+esc('추가근무 '+hLong(L.man||0)+' · 야간 OT '+hLong(L.nightOT||0)+' 생김, '+hLong(L.payUsed||0)+' 씀 → 급여 계산: 추가근무 '+h2(L.manPay/60)+'시간 + 야간 '+h2(L.nightPay/60)+'시간 (각 '+fmtNum(rate)+'배)')+'"><b>'+(L.payLeft?hLong(L.payLeft):'–')+'</b>'+(parts.length?'<small>'+parts.join(' ')+'</small>':'')+'</td>'}
 /* 그달 야간 근무 횟수: OT와 같은 기준(근태 지문 기록이 있으면 그것, 없으면 근무표의 야간) — 오늘 이후는 예정 */
 function nightCount(p,ym){var t=todayIso(),n=0,f=0;attMonth(personX(p),ym).days.forEach(function(dd){if(dd.night>0){n++;if(dd.iso>t)f++}});return {n:n,plan:f}}
 function otMonthOld(p,ym){var m=S.sched[ym]||{},earn=0,use=0;Object.keys(m).forEach(function(tid){var ro=m[tid],e=ro.ot&&ro.ot[p.id];if(e)Object.keys(e).forEach(function(iso){earn+=e[iso]});
@@ -1949,26 +1966,26 @@ function otWarn(sid){var p=pOf(sid);if(!p)return;var b=otBalance(p,ui.ym);toast(
 function otLeftText(p){var b=otBalance(p,ui.ym);return b<0?'미리 쓴 OT '+fmtMin(-b):'OT 남음 '+fmtMin(b)}
 function lvLeft(p,iso){var per=lvPer(p,iso),T=lvTotal(p,per,iso);if(!T)return '';return ' · 남은 연차 '+fmtNum(T.d-lvUsed(p,per))}
 function balancePanel(ym,teams){var eds=teams.filter(function(t){return canTeam(t.id)});if(!eds.length)return '';var y=ym.slice(0,4),mo=+ym.slice(5),asOf=monthEnd(ym),anyHire=eds.some(function(t){return t.staff.some(function(p){return p.hire})});
-  var h='<section class="panel" id="ledger"><h2>연차·OT 현황</h2><p>팀장과 관리자에게만 보여요. 총 연차와 입사일은 ‘팀·직원’에서 정하고(입사일을 넣은 직원은 입사일 기준 기간으로 세요), 근무표에 연차·반차·반반차를 넣으면 자동으로 빠져요. OT는 야간 근무(2시간 → 3시간)와 '+(isAdmin()?'<b>근태</b> 탭의':'아래')+' <b>수납 OT</b>가 자동으로 쌓이고, 그 밖의 OT는 아래에서 기록해요. 쓸 때는 포상 칸이나 날짜 화면의 시간 칸에서 <b>OT 조퇴·OT 늦출</b>(5분 단위)이나 <b>OT 하루 전체</b>를 고르면 그만큼 빠져요. 모은 OT로 하루 쉬는 날은 <b>대체오프</b>를 골라요(평일 9시간, 토요일 3시간). 그 달 야간 OT가 남으면 월말에 수당으로 정산돼요.</p>';
-  h+='<div class="tblwrap"><table class="tbl ledger"><thead><tr><th>이름</th><th class="num">'+(anyHire?'연차':y+'년 연차')+'</th><th class="num">사용</th><th class="num">남음</th><th class="num" title="오늘까지 한 야간 횟수 · 괄호는 '+mo+'월에 남은 야간">야간 근무 횟수</th><th class="num">'+mo+'월 OT 적립</th><th class="num">'+mo+'월 OT 사용</th><th class="num">남은 OT</th></tr></thead><tbody>';
-  eds.forEach(function(t){if(eds.length>1)h+='<tr class="lg-team"><th colspan="8">'+esc(t.name)+'</th></tr>';
+  var h='<section class="panel" id="ledger"><h2>연차·OT 현황</h2><p>팀장과 관리자에게만 보여요. 총 연차와 입사일은 ‘팀·직원’에서 정하고(입사일을 넣은 직원은 입사일 기준 기간으로 세요), 근무표에 연차·반차·반반차를 넣으면 자동으로 빠져요. OT는 두 가지로 따로 세요. <b>수납 OT</b>('+(isAdmin()?'<b>근태</b> 탭에서 기록':'근태 탭에서 기록')+')는 급여에 들어가지 않고 다음 달로 넘어가요. <b>추가근무 OT</b>(아래에서 기록)와 <b>야간 OT</b>(야간 2시간 → 3시간)는 그 달 안에 쓰지 않으면 월말에 급여로 정산돼요. 쓸 때는 포상 칸이나 날짜 화면의 시간 칸에서 <b>OT 조퇴·OT 늦출</b>(5분 단위)이나 <b>OT 하루 전체</b>를 고르면 넘어온 수납 OT부터 빠지고, 모자라면 그 달 추가근무·야간 OT에서 빠져요. 모은 OT로 하루 쉬는 날은 <b>대체오프</b>를 골라요(평일 9시간, 토요일 3시간).</p>';
+  h+='<div class="tblwrap"><table class="tbl ledger"><thead><tr><th>이름</th><th class="num">'+(anyHire?'연차':y+'년 연차')+'</th><th class="num">사용</th><th class="num">남음</th><th class="num" title="오늘까지 한 야간 횟수 · 괄호는 '+mo+'월에 남은 야간">야간 근무 횟수</th><th class="num otc">'+mo+'월 수납 OT<small>급여 제외 · '+(mo===12?1:mo+1)+'월로 넘어감</small></th><th class="num otc pay">'+mo+'월 추가근무·야간 OT<small>월말 급여 정산</small></th></tr></thead><tbody>';
+  eds.forEach(function(t){if(eds.length>1)h+='<tr class="lg-team"><th colspan="7">'+esc(t.name)+'</th></tr>';
     t.staff.forEach(function(p){var per=lvPer(p,asOf),T=lvTotal(p,per,asOf),tot=T?T.d:null,u=lvUsed(p,per),left=T?tot-u:null,om=otMonth(p,ym),ob=otBalance(p,ym),nc=nightCount(p,ym);
       h+='<tr><th scope="row">'+esc(p.name||'이름 없음')+(p.hire?'<small class="lv-per">'+perLabel(per)+'</small>':'')+'</th><td class="num">'+(T?fmtNum(tot)+(T.auto?'<small class="muted"> 법정</small>':''):'<span class="muted">미입력</span>')+'</td><td class="num">'+fmtNum(u)+'</td><td class="num'+(left!==null&&left<0?' bad':'')+'"><b>'+(left===null?'–':fmtNum(left))+'</b></td>'+
         '<td class="num" title="'+(nc.n?esc('이번 달 야간 '+nc.n+'회 중 오늘까지 '+(nc.n-nc.plan)+'회'+(nc.plan?', 남은 야간 '+nc.plan+'회':'')):'')+'">'+(nc.n?(nc.n-nc.plan)+'회'+(nc.plan?'<small class="muted">('+nc.plan+'남음)</small>':''):'–')+'</td>'+
-        '<td class="num" title="'+esc('수납 '+hLong(om.dut||0)+' · 기타 '+hLong(om.man||0)+' · 야간 '+hLong(om.night||0))+'">'+(om.earn?'+'+hLong(om.earn):'–')+'</td><td class="num">'+(om.use?'−'+hLong(om.use):'–')+'</td><td class="num'+(ob<0?' bad':'')+'"><b>'+fmtMin(ob)+'</b></td></tr>'})});
-  h+='</tbody></table></div>';
+        otDutCell(om.L,mo)+otPayCell(om.L,attRule().rate)+'</tr>'})});
+  h+='</tbody></table></div><p class="fine">굵은 숫자는 '+mo+'월 말에 남는 시간이에요. 작은 글씨는 지난달에서 넘어온 시간 · 생긴 시간(+) · 쓴 시간(−)이에요. 추가근무·야간 OT는 칸에 마우스를 올리면 급여로 계산할 시간이 보여요.</p>';
   var ds=monthDates(ym),t0=new Date(),ti=isoOf(t0.getFullYear(),t0.getMonth()+1,t0.getDate()),defD=ui.otDay&&ds.indexOf(ui.otDay)>=0?ui.otDay:ui.selDay&&ds.indexOf(ui.selDay)>=0?ui.selDay:ds.indexOf(ti)>=0?ti:ds[0];
-  h+='<h3 class="lg-h">OT 기록하기</h3><div class="row"><label class="vh" for="otWho">직원</label><select id="otWho">'+eds.map(function(t){var o=t.staff.map(function(p){return '<option value="'+p.id+'"'+(ui.otWho===p.id?' selected':'')+'>'+esc(p.name||'이름 없음')+'</option>'}).join('');return eds.length>1?'<optgroup label="'+esc(t.name)+'">'+o+'</optgroup>':o}).join('')+'</select>'+
+  h+='<h3 class="lg-h">추가근무 OT 기록하기</h3><div class="row"><label class="vh" for="otWho">직원</label><select id="otWho">'+eds.map(function(t){var o=t.staff.map(function(p){return '<option value="'+p.id+'"'+(ui.otWho===p.id?' selected':'')+'>'+esc(p.name||'이름 없음')+'</option>'}).join('');return eds.length>1?'<optgroup label="'+esc(t.name)+'">'+o+'</optgroup>':o}).join('')+'</select>'+
     '<label class="vh" for="otDay">날짜</label><input type="date" id="otDay" min="'+ds[0]+'" max="'+ds[ds.length-1]+'" value="'+defD+'">'+
-    '<label class="vh" for="otAmt">OT 시간</label><select id="otAmt">'+OT_AMTS.map(function(m){return '<option value="'+m+'"'+(String(m)===(ui.otAmt||'60')?' selected':'')+'>'+hLong(m)+'</option>'}).join('')+'</select><button class="btn primary small" data-act="otAdd">OT 기록</button></div>';
-  h+='<p class="fine" style="margin-top:6px">진료가 끝난 뒤 더 일한 시간을 적어요. 같은 날 다시 기록하면 더해져요. 이 프로그램을 쓰기 전에 쌓인 OT는 ‘팀·직원’의 ‘OT 이월’에 넣으세요.</p>';
+    '<label class="vh" for="otAmt">OT 시간</label><select id="otAmt">'+OT_AMTS.map(function(m){return '<option value="'+m+'"'+(String(m)===(ui.otAmt||'60')?' selected':'')+'>'+hLong(m)+'</option>'}).join('')+'</select><button class="btn primary small" data-act="otAdd">추가근무 OT 기록</button></div>';
+  h+='<p class="fine" style="margin-top:6px">진료가 끝난 뒤 더 일한 시간(추가근무)을 적어요. 같은 날 다시 기록하면 더해져요. 추가근무 OT는 그 달 안에 쓰지 않으면 월말에 급여로 정산돼요. 수납이 늦게 끝나 남았던 시간은 여기가 아니라 근태 탭의 <b>수납 OT</b>에 기록해요(급여에 안 들어가고 다음 달로 넘어가요). 이 프로그램을 쓰기 전에 쌓인 OT는 ‘팀·직원’의 ‘OT 이월’에 넣으세요.</p>';
   var rows=[];eds.forEach(function(t){var ro=roster(ym,t.id);t.staff.forEach(function(p){var e=ro.ot&&ro.ot[p.id];if(e)Object.keys(e).forEach(function(iso){rows.push({iso:iso,p:p,t:t,m:e[iso],k:'a'})});
     Object.keys(ro.dut||{}).forEach(function(iso){var du=ro.dut[iso];if(du.s.indexOf(p.id)>=0&&dutMin(iso,du.t))rows.push({iso:iso,p:p,t:t,m:dutMin(iso,du.t),k:'a',dut:du.t})});
     ds.forEach(function(iso){var u=otUse(ro,p,iso),v=cellCode(ro,p.id,iso);if(u||v==='OTD'){var c=ro.adj[p.id]&&ro.adj[p.id][iso];rows.push({iso:iso,p:p,t:t,m:u,k:'b',how:v==='OTD'?'대체오프'+otdLabel(ro,p,iso):v==='OT'?'오버타임 사용(하루)':c&&c.e&&c.l?'조퇴·늦출':c&&c.e?'조퇴':'늦출'})}})})});
   rows.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:a.k<b.k?-1:1});
   h+='<h3 class="lg-h">'+mo+'월 OT 기록 '+(rows.length?rows.length+'건':'')+'</h3>';
   if(!rows.length)h+='<p class="muted" style="margin:0">이번 달 OT 기록이 없어요.</p>';
-  else h+='<ul class="otlist">'+rows.map(function(r){var q=parts(r.iso);return '<li class="'+(r.k==='a'?'earn':'use')+'"><span class="d">'+q[1]+'/'+q[2]+' ('+DOWK[di(r.iso).dow]+')</span><b>'+esc(r.p.name)+'</b><span class="m">'+(r.k==='a'?'+'+hLong(r.m)+(r.dut?' 수납 '+esc(r.dut):' 적립'):(r.m?'−'+hLong(r.m)+' · ':'OT 안 씀 · ')+esc(r.how))+'</span>'+(r.k==='a'&&!r.dut?'<button class="btn small" data-act="otDel" data-k="'+r.p.id+'" data-d="'+r.iso+'" data-t="'+r.t.id+'">지우기</button>':'')+'</li>'}).join('')+'</ul>';
+  else h+='<ul class="otlist">'+rows.map(function(r){var q=parts(r.iso);return '<li class="'+(r.k==='a'?'earn':'use')+'"><span class="d">'+q[1]+'/'+q[2]+' ('+DOWK[di(r.iso).dow]+')</span><b>'+esc(r.p.name)+'</b><span class="m">'+(r.k==='a'?'+'+hLong(r.m)+(r.dut?' 수납 OT · '+esc(r.dut)+' 수납 <small class="muted">이월</small>':' 추가근무 OT <small class="muted">급여</small>'):(r.m?'−'+hLong(r.m)+' · ':'OT 안 씀 · ')+esc(r.how))+'</span>'+(r.k==='a'&&!r.dut?'<button class="btn small" data-act="otDel" data-k="'+r.p.id+'" data-d="'+r.iso+'" data-t="'+r.t.id+'">지우기</button>':'')+'</li>'}).join('')+'</ul>';
   return h+'</section>'}
 /* ----- 연차·OT: 직원 누구나(로그인 없이) 자기 이름을 골라 연차와 OT를 봐요 ----- */
 function todayIso(){var t=new Date();return isoOf(t.getFullYear(),t.getMonth()+1,t.getDate())}
@@ -2220,29 +2237,29 @@ function lvCard(p){var asOf=monthEnd(ui.ym),per=lvPer(p,asOf),T=lvTotal(p,per,as
   if(!list.length)h+='<p class="muted" style="margin:0">이 기간에 근무표에 넣은 연차가 없어요.</p>';
   else h+='<ul class="otlist lvlist">'+list.map(function(e){var fut=e.iso>today;return '<li class="use'+(fut?' plan':'')+'"><span class="d">'+lvDay(e.iso)+'</span><span class="m">'+esc((TY[e.code]||{}).name||'연차')+' '+fmtNum(e.a)+'일</span>'+(fut?'<span class="ptag">예정</span>':'')+'</li>'}).join('')+'</ul>';
   return h+'</section>'}
-function otCard(p,t){var x={p:p,t:t},ym=ui.ym,mo=+ym.slice(5),pm=mo===1?12:mo-1,L=ledgerAt(x,ym),end=otAvail(x,ym),today=todayIso(),rate=attRule().rate,ro=roster(ym,t.id),M=attMonth(x,ym),subN=0,sub=nightSubMap(p.id);
-  (L.subList||[]).forEach(function(s){if(s[1])subN+=s[2]});
-  var earn=L.man+L.dut+L.nightOT-subN,use=L.use,rows=[];
-  (L.entries||[]).forEach(function(e){rows.push({iso:e.iso,k:'earn',m:e.m,how:e.kind==='dut'?'수납 OT'+(e.t?' ('+e.t+' 수납)':''):'OT'})});
-  M.days.forEach(function(dd){if(dd.night>0){var nc=dd.night*rate,su=sub[dd.iso];rows.push({iso:dd.iso,k:su?'earn sub':'earn',m:nc,how:'야간 '+hLong(dd.night)+(su?' · '+mdShort(su)+' 쉬는 데 바로 씀 (OT로 안 쌓여요)':'')})}
-    var iso=dd.iso,u=otUse(ro,p,iso),v=cellCode(ro,p.id,iso),an=adjNights(ro,p,iso);if(u||v==='OTD'||an){var c=ro.adj&&ro.adj[p.id]&&ro.adj[p.id][iso];
-      rows.push({iso:iso,k:'use',m:u,how:(v==='OTD'?'대체오프'+otdLabel(ro,p,iso):v==='OT'?'OT로 하루 쉼':(c&&c.e&&c.l?'조퇴·늦출':c&&c.e?'조퇴':'늦출')+(an?' ('+an.n.map(mdShort).join('·')+' 야간)':''))})}});
+function otCard(p,t){var x={p:p,t:t},ym=ui.ym,mo=+ym.slice(5),pm=mo===1?12:mo-1,nx=mo===12?1:mo+1,L=ledgerAt(x,ym),today=todayIso(),rate=attRule().rate,ro=roster(ym,t.id),M=attMonth(x,ym),sub=nightSubMap(p.id),rows=[];
+  (L.entries||[]).forEach(function(e){rows.push({iso:e.iso,k:'earn',m:e.m,how:e.kind==='dut'?'수납 OT'+(e.t?' ('+e.t+' 수납)':''):'추가근무 OT',tag:e.kind==='dut'?'이월':'급여'})});
+  M.days.forEach(function(dd){if(dd.night>0){var nc=dd.night*rate,su=sub[dd.iso];rows.push({iso:dd.iso,k:su?'earn sub':'earn',m:nc,how:'야간 '+hLong(dd.night)+(su?' · '+mdShort(su)+' 쉬는 데 바로 씀 (OT로 안 쌓여요)':''),tag:su?'':'급여'})}
+    var iso=dd.iso,u=otUse(ro,p,iso),v=cellCode(ro,p.id,iso),an=adjNights(ro,p,iso);if(u||v==='OTD'||an){var c=ro.adj&&ro.adj[p.id]&&ro.adj[p.id][iso],from=u?otSrcText(p,iso):[];
+      rows.push({iso:iso,k:'use',m:u,how:(v==='OTD'?'대체오프'+otdLabel(ro,p,iso):v==='OT'?'OT로 하루 쉼':(c&&c.e&&c.l?'조퇴·늦출':c&&c.e?'조퇴':'늦출')+(an?' ('+an.n.map(mdShort).join('·')+' 야간)':'')),from:from.join(', ')})}});
   rows.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:(a.k<b.k?-1:1)});
-  var h='<section class="panel lvcard"><h2>OT <span class="lvsub">'+mo+'월 말 기준</span></h2>';
-  h+='<div class="lvnums four"><div><span>'+pm+'월에서 넘어옴</span><b>'+fmtMin(L.start)+'</b></div><div><span>'+mo+'월에 생김</span><b>'+(earn?'+'+hLong(earn):'0')+'</b></div><div><span>'+mo+'월에 씀</span><b>'+(use?'−'+hLong(use):'0')+'</b></div><div class="lvleft'+(end<0?' bad':'')+'"><span>'+(end<0?'미리 쓴 OT':'남은 OT')+'</span><b>'+(end?hLong(Math.abs(end)):'0')+'</b></div></div>';
-  if(end<0)h+='<p class="fine">OT를 '+hLong(-end)+' 미리 썼어요. 다음에 하는 야간이나 OT로 자동으로 채워져요.</p>';
-  else if(L.nightLeft>0)h+='<p class="fine">이 중 야간으로 생긴 <b>'+hLong(L.nightLeft)+'</b>은 '+mo+'월 안에 쓰지 않으면 수당으로 정산돼요. 다음 달로 넘어가는 OT는 <b>'+fmtMin(Math.max(0,L.bankEnd))+'</b>이에요.</p>';
+  var end=L.bankEnd,h='<section class="panel lvcard"><h2>OT <span class="lvsub">'+mo+'월 말 기준</span></h2>';
+  h+='<h3 class="otg">수납 OT <small>급여에 안 들어가고 다음 달로 넘어가요</small></h3><div class="lvnums four"><div><span>'+pm+'월에서 넘어옴</span><b>'+fmtMin(L.start)+'</b></div><div><span>'+mo+'월에 생김</span><b>'+(L.dut?'+'+hLong(L.dut):'0')+'</b></div><div><span>'+mo+'월에 씀</span><b>'+(L.useBank?'−'+hLong(L.useBank):'0')+'</b></div><div class="lvleft'+(end<0?' bad':'')+'"><span>'+(end<0?'미리 쓴 OT':nx+'월로 넘어감')+'</span><b>'+(end?hLong(Math.abs(end)):'0')+'</b></div></div>';
+  h+='<h3 class="otg pay">추가근무·야간 OT <small>'+mo+'월 안에 안 쓰면 급여로 정산돼요</small></h3><div class="lvnums"><div><span>'+mo+'월에 생김</span><b>'+(L.payEarn?'+'+hLong(L.payEarn):'0')+'</b>'+(L.man&&L.payEarn>L.man?'<small>추가근무 '+hLong(L.man)+' · 야간 '+hLong(L.payEarn-L.man)+'</small>':'')+'</div><div><span>'+mo+'월에 씀</span><b>'+(L.payUsed?'−'+hLong(L.payUsed):'0')+'</b></div><div class="lvleft pay"><span>급여로 정산</span><b>'+(L.payLeft?hLong(L.payLeft):'0')+'</b></div></div>';
+  if(end<0)h+='<p class="fine">OT를 '+hLong(-end)+' 미리 썼어요. 다음에 생기는 수납·추가근무·야간 OT로 먼저 채워져요.</p>';
   h+='<h3 class="lg-h">'+mo+'월 OT 기록'+(rows.length?' '+rows.length+'건':'')+'</h3>';
   if(!rows.length)h+='<p class="muted" style="margin:0">이번 달 OT 기록이 없어요.</p>';
-  else h+='<ul class="otlist lvlist">'+rows.map(function(r){var fut=r.iso>today,e=r.k.indexOf('earn')===0;return '<li class="'+(e?'earn':'use')+(r.k==='earn sub'?' sub':'')+(fut?' plan':'')+'"><span class="d">'+lvDay(r.iso)+'</span><span class="m">'+(r.k==='earn sub'?'':e?'+'+hLong(r.m)+' · ':r.m?'−'+hLong(r.m)+' · ':'OT 안 씀 · ')+esc(r.how)+'</span>'+(fut?'<span class="ptag">예정</span>':'')+'</li>'}).join('')+'</ul>';
-  h+='<p class="fine">야간 근무 1시간은 OT '+hLong(60*rate)+'이 돼요. 마지막 수납이 늦게 끝난 날은 수납 OT가 생기고, 그 밖의 OT는 팀장님이 기록해요. 쓸 때는 OT가 오래된 것부터 빠져요.</p>';
+  else h+='<ul class="otlist lvlist">'+rows.map(function(r){var fut=r.iso>today,e=r.k.indexOf('earn')===0;return '<li class="'+(e?'earn':'use')+(r.k==='earn sub'?' sub':'')+(fut?' plan':'')+'"><span class="d">'+lvDay(r.iso)+'</span><span class="m">'+(r.k==='earn sub'?'':e?'+'+hLong(r.m)+' · ':r.m?'−'+hLong(r.m)+' · ':'OT 안 씀 · ')+esc(r.how)+(r.tag?' <small class="ottag'+(r.tag==='급여'?' pay':'')+'">'+r.tag+'</small>':'')+(r.from?'<small class="muted otfrom">'+esc(r.from)+'에서</small>':'')+'</span>'+(fut?'<span class="ptag">예정</span>':'')+'</li>'}).join('')+'</ul>';
+  h+='<p class="fine">야간 근무 1시간은 OT '+hLong(60*rate)+'이 돼요. 마지막 수납이 늦게 끝난 날은 수납 OT가 생기고, 그 밖의 추가근무 OT는 팀장님이 기록해요. OT를 쓰면 넘어온 수납 OT부터(오래된 것부터) 빠지고, 모자라면 그달 추가근무·야간 OT에서 빠져요.</p>';
   return h+'</section>'}
 /* ----- 7. 근태: 지문 기록을 근무표와 맞춰 보고, 야간·수납 OT와 공휴일 근무를 월말에 정산해요 ----- */
 /* rules (원장님 기준):
    1) 야간 근무 2시간 = OT 휴무 3시간 (×1.5)
    2) 마지막 수납이 정규 종료(월·금 20:00, 화·수·목 18:00, 토 15:00)보다 늦으면, 넘은 시간을 5분 단위로 올린 뒤 +20분이 OT 휴무
    3) 공휴일 근무 = 대체휴무 하루
-   OT를 쓰면 수납·기타 OT부터(오래된 것부터) 빠지고, 모자라면 그 달 야간 OT에서 빠져요. 그 달 야간 OT가 남으면 1.5배 수당으로 정산해요. */
+   4) 추가근무 OT = 팀장이 기록한 진료 뒤 추가 근무
+   수납 OT는 급여에 넣지 않고 다음 달로 넘겨요(이월). 추가근무·야간 OT는 그 달에 쓰고, 남으면 월말에 급여(1.5배)로 정산해요.
+   OT를 쓰면 넘어온 수납 OT부터(오래된 것부터) 빠지고, 모자라면 그 달 추가근무·야간 OT에서 빠져요. */
 var ATT_ROUND=[['up','5분 단위 올림 (18:01 → 25분)'],['near','5분 단위 반올림 (18:02 → 20분)']];
 function hm(v){var m=/^(\d{1,2}):(\d{2})$/.exec(String(v||''));return m&&+m[1]<48&&+m[2]<60?pad(+m[1])+':'+m[2]:''}
 function cleanAttRule(r){r=r||{};var tm=function(v,d){return hm(v)||d};
@@ -2319,7 +2336,11 @@ function attDay(x,iso,A){var p=x.p,t=x.t,d=di(iso),ro=t?roster(iso.slice(0,7),t.
 var ATC={},LGC={};
 function attMonth(x,ym){var k=x.p.id+'|'+ym;if(ATC[k])return ATC[k];var A=attOf(ym),days=monthDates(ym).map(function(iso){return attDay(x,iso,A)}),n=0;
   days.forEach(function(dd){dd.flags.forEach(function(fl){if(fl[0]==='bad'||fl[0]==='warn')n++})});return ATC[k]={days:days,issues:n,has:!!(A&&A.rows[x.p.id])}}
-/* OT bank across months: 수납·기타 OT carries over (oldest used first); 야간 OT lives one month, the rest is paid.
+/* OT across months (원장님 규정):
+   - 수납 OT(당번)는 급여에 넣지 않고 다음 달로 넘어가요(이월). 'OT 이월'(이 프로그램 전에 쌓인 OT)도 같아요.
+   - 추가근무 OT와 야간 OT는 그 달 안에만 쓰고, 남으면 월말에 급여로 정산해요.
+   - OT를 쓰면 넘어온 수납 OT부터(오래된 것부터) 빠지고, 모자라면 그 달 추가근무·야간 OT에서(날짜 순서대로) 빠져요.
+     그래도 모자라면 '미리 쓴 OT'가 되고, 다음에 생기는 수납·추가근무·야간 OT로 먼저 채워져요.
    A night picked as 야간 대체 (in any month) is not paid and not put in the pool: that time off already used it. */
 var SRC={};
 function ledgerOf(x){var id=x.p.id;if(LGC[id])return LGC[id];var rate=attRule().rate,ms={};Object.keys(S.sched).forEach(function(m){ms[m]=1});Object.keys(S.att).forEach(function(m){ms[m]=1});
@@ -2328,36 +2349,41 @@ function ledgerOf(x){var id=x.p.id;if(LGC[id])return LGC[id];var rate=attRule().
   function payDebt(amt,iso,kind){var paid=0;while(amt>0&&debts.length){var d=debts[0],tk=Math.min(d.left,amt);d.left-=tk;amt-=tk;paid+=tk;(rep[d.iso]||(rep[d.iso]=[])).push({iso:iso,kind:kind,m:tk});(by[iso]||(by[iso]=[])).push({iso:d.iso,m:tk,kind:kind});if(d.left<=0)debts.shift()}def-=paid;return paid}
   var sum=function(){return bank.reduce(function(s,e){return s+e.left},0)};
   var yms=Object.keys(ms).sort(),MM={};yms.forEach(function(ym){MM[ym]=attMonth(x,ym);MM[ym].days.forEach(function(dd){if(dd.night)credit[dd.iso]=dd.night*rate})});
-  yms.forEach(function(ym){var M=MM[ym],o={ym:ym,start:sum()-def,man:0,dut:0,nightMin:0,nightOT:0,nightSub:0,subList:[],use:0,useBank:0,useNight:0,useSub:0,entries:[]},pool=0;
+  yms.forEach(function(ym){var M=MM[ym],o={ym:ym,start:sum()-def,man:0,dut:0,nightMin:0,nightOT:0,nightSub:0,subList:[],use:0,useBank:0,useMan:0,useNight:0,useSub:0,entries:[]},pool=[];
     M.days.forEach(function(dd){var iso=dd.iso;
-      [[manOt(x,iso),'man',''],[dd.dut,'dut',dd.dutT]].forEach(function(c){var amt=c[0];if(!amt)return;o[c[1]]+=amt;var e={iso:iso,kind:c[1],t:c[2],m:amt,left:amt,uses:[]};o.entries.push(e);var pay=payDebt(amt,iso,c[1]);if(pay){e.left-=pay;e.uses.push(['',pay])}if(e.left>0)bank.push(e)});
+      /* 수납 OT → 다음 달로 넘어가는 bank, 추가근무 OT → 그 달 pool (안 쓰면 급여) */
+      [[manOt(x,iso),'man',''],[dd.dut,'dut',dd.dutT]].forEach(function(c){var amt=c[0];if(!amt)return;o[c[1]]+=amt;var e={iso:iso,kind:c[1],t:c[2],m:amt,left:amt,uses:[]};o.entries.push(e);var pay=payDebt(amt,iso,c[1]);if(pay){e.left-=pay;e.uses.push(['',pay])}if(e.left>0)(c[1]==='dut'?bank:pool).push(e)});
       if(dd.night){var nc=dd.night*rate;o.nightMin+=dd.night;o.nightOT+=nc;
-        if(sub[iso]){o.nightSub+=nc;o.subList.push([iso,sub[iso],nc])}else{var pay=payDebt(nc,iso,'night');if(pay){o.nightRepay=(o.nightRepay||0)+pay;o.nightSub+=pay;o.subList.push([iso,'',pay,(by[iso]||[]).map(function(z){return z.iso})])}pool+=nc-pay}}
+        if(sub[iso]){o.nightSub+=nc;o.subList.push([iso,sub[iso],nc])}else{var pay=payDebt(nc,iso,'night');if(pay){o.nightRepay=(o.nightRepay||0)+pay;o.nightSub+=pay;o.subList.push([iso,'',pay,(by[iso]||[]).map(function(z){return z.iso})])}if(nc-pay>0)pool.push({iso:iso,kind:'night',m:nc,left:nc-pay,uses:[]})}}
       var u=dd.use||0;if(dd.useN){var got=dd.useN.n.reduce(function(s,n){return s+(credit[n]||0)},0);o.useSub+=Math.min(dd.useN.nm,got);u+=Math.max(0,dd.useN.nm-got)}
       if(u){var s0=src[iso]=[];o.use+=u;for(var k=0;k<bank.length&&u>0;k++){var e=bank[k];if(e.left<=0)continue;var tk=Math.min(e.left,u);e.left-=tk;u-=tk;e.uses.push([iso,tk]);o.useBank+=tk;s0.push({iso:e.iso,kind:e.kind,m:tk})}
-        var tn=Math.min(pool,u);pool-=tn;u-=tn;o.useNight+=tn;if(tn)s0.push({kind:'pool',m:tn});def+=u;if(u){s0.push({kind:'def',m:u});debts.push({iso:iso,left:u})}bank=bank.filter(function(e){return e.left>0})}});
-    o.nightLeft=pool;o.nightPay=pool/rate;o.def=def;o.bankEnd=sum()-def;res[ym]=o});
+        for(var q=0;q<pool.length&&u>0;q++){var g=pool[q];if(g.left<=0)continue;var tg=Math.min(g.left,u);g.left-=tg;u-=tg;g.uses.push([iso,tg]);if(g.kind==='man')o.useMan+=tg;else o.useNight+=tg;s0.push({iso:g.iso,kind:g.kind,m:tg})}
+        def+=u;if(u){s0.push({kind:'def',m:u});debts.push({iso:iso,left:u})}bank=bank.filter(function(e){return e.left>0})}});
+    var lf=function(kd){return pool.filter(function(g){return g.kind===kd}).reduce(function(t,g){return t+g.left},0)};
+    o.manLeft=lf('man');o.nightLeft=lf('night');o.manPay=o.manLeft;o.nightPay=o.nightLeft/rate;o.payLeft=o.manLeft+o.nightLeft;
+    o.payEarn=o.man+o.nightOT-o.subList.filter(function(z){return z[1]}).reduce(function(t,z){return t+z[2]},0);o.payUsed=Math.max(0,o.payEarn-o.payLeft);
+    o.def=def;o.bankEnd=sum()-def;res[ym]=o});
   SRC[id]={u:src,rep:rep,by:by};return LGC[id]=res}
 /* where the OT used on a day came from: "11/1 OT 20분" */
 function otSrcText(p,iso){ledgerOf(personX(p));var R=SRC[p.id]||{},l=(R.u||{})[iso]||[],out=[];l.forEach(function(s){
-    if(s.kind==='pool')out.push('야간 OT '+hLong(s.m));
-    else if(s.kind==='def'){var left=s.m;((R.rep||{})[iso]||[]).forEach(function(z){if(left<=0)return;var tk=Math.min(left,z.m);left-=tk;out.push('미리 쓴 OT '+hLong(tk)+' → '+mdShort(z.iso)+(z.kind==='night'?' 야간으로':z.kind==='dut'?' 수납 OT로':' OT로')+' 채움')});if(left>0)out.push('미리 쓴 OT '+hLong(left))}
-    else out.push((s.iso?mdShort(s.iso)+' ':'이월 ')+(s.kind==='dut'?'수납 OT ':'OT ')+hLong(s.m))});return out}
+    if(s.kind==='pool'||s.kind==='night')out.push((s.iso?mdShort(s.iso)+' ':'')+'야간 OT '+hLong(s.m));
+    else if(s.kind==='def'){var left=s.m;((R.rep||{})[iso]||[]).forEach(function(z){if(left<=0)return;var tk=Math.min(left,z.m);left-=tk;out.push('미리 쓴 OT '+hLong(tk)+' → '+mdShort(z.iso)+(z.kind==='night'?' 야간으로':z.kind==='dut'?' 수납 OT로':' 추가근무 OT로')+' 채움')});if(left>0)out.push('미리 쓴 OT '+hLong(left))}
+    else out.push((s.iso?mdShort(s.iso)+' ':'이월 ')+(s.kind==='dut'?'수납 OT ':s.kind==='man'?'추가근무 OT ':'OT ')+hLong(s.m))});return out}
 /* on a night or OT day: which earlier 미리 쓴 OT it paid back */
 function repaidBy(p,iso){ledgerOf(personX(p));return ((SRC[p.id]||{}).by||{})[iso]||[]}
 /* "(11/2 야간, 11/1 OT 20분)" next to the time on the calendar */
 function adjSrcLabel(ro,p,iso){var c=ro.adj&&ro.adj[p.id]&&ro.adj[p.id][iso],sr=adjSrc(c);if(!sr)return '';var a=sr.n.map(function(n){return mdShort(n)+' 야간'}),ot=sr.o?otSrcText(p,iso):[];if(sr.o&&!ot.length)ot=['OT '+hLong(sr.o)];return ' ('+a.concat(ot).join(', ')+')'}
 function ledgerAt(x,ym){var L=ledgerOf(x);if(L[ym])return L[ym];var prev=Object.keys(L).filter(function(m){return m<ym}).sort().pop(),b=prev?L[prev].bankEnd:(x.p.ot0||0);
-  return {ym:ym,start:b,man:0,dut:0,nightMin:0,nightOT:0,nightSub:0,subList:[],use:0,useBank:0,useNight:0,useSub:0,entries:[],nightLeft:0,nightPay:0,def:b<0?-b:0,bankEnd:b}}
+  return {ym:ym,start:b,man:0,dut:0,nightMin:0,nightOT:0,nightSub:0,subList:[],use:0,useBank:0,useMan:0,useNight:0,useSub:0,entries:[],manLeft:0,nightLeft:0,manPay:0,nightPay:0,payLeft:0,payEarn:0,payUsed:0,def:b<0?-b:0,bankEnd:b}}
 /* 공휴일 근무 ↔ 대체휴무, within the month */
 function holSettle(days){var hol=days.filter(function(d){return d.hol>0}).map(function(d){return {iso:d.iso,m:d.hol,sub:''}}),extra=[];
   days.filter(function(d){return d.sub}).forEach(function(d){var h=hol.filter(function(x){return !x.sub})[0];if(h)h.sub=d.iso;else extra.push(d.iso)});
   return {list:hol,total:hol.reduce(function(s,x){return s+x.m},0),left:hol.filter(function(x){return !x.sub}).reduce(function(s,x){return s+x.m},0),subN:days.filter(function(d){return d.sub}).length,extra:extra}}
 function settleRow(x,ym){var A=attOf(ym),M=attMonth(x,ym),L=ledgerAt(x,ym),H=holSettle(M.days),fin=(A&&A.fin[x.p.id])||{};
-  return {x:x,M:M,L:L,H:H,fin:fin,nightPay:L.nightPay/60,holPay:H.left/60,n:fin.n!==undefined?fin.n:L.nightPay/60,h:fin.h!==undefined?fin.h:H.left/60}}
+  return {x:x,M:M,L:L,H:H,fin:fin,manPay:L.manPay/60,nightPay:L.nightPay/60,holPay:H.left/60,n:fin.n!==undefined?fin.n:L.nightPay/60,h:fin.h!==undefined?fin.h:H.left/60}}
 function h2(m){return (Math.round(m*100)/100).toFixed(2)}
 function hh(min){return min?h2(min/60):''}
-function otAvail(x,ym){var L=ledgerAt(x,ym);return L.bankEnd+L.nightLeft}
+function otAvail(x,ym){var L=ledgerAt(x,ym);return L.bankEnd+L.payLeft}
 
 /* ---------- reading the fingerprint export (.xlsx or .csv) ---------- */
 function bytesStream(u8){return new ReadableStream({start:function(c){c.enqueue(u8);c.close()}})}
@@ -2447,22 +2473,26 @@ function attImportView(){var I=ui.attImp,P=I.P,yms=Object.keys(P.months).sort(),
   if(P.empty.length)h+='<p class="fine">출퇴근 시간이 하나도 없는 이름은 뺐어요: '+esc(P.empty.join(', '))+'</p>';
   h+='<p class="fine">'+yms.map(function(ym){return ymLabel(ym)}).join(', ')+'의 지문 기록을 이 파일로 바꿔요. 직접 고친 시간과 정산표에서 고친 값은 그대로 남아요.</p><div class="row"><button class="btn primary" data-act="attApply">가져오기</button><button class="btn" data-act="attCancel">취소</button></div></section>';
   return h}
-function attSettleView(ym,teams){var A=attOf(ym),adm=isAdmin()&&!ui.ro,ppl=attPeople(ym,teams),rate=attRule().rate,mo=+ym.slice(5),tot={a:0,b:0,c:0,d:0,s:0,n:0,e:0,f:0,h:0,g:0};
-  var h='<section class="panel" id="attSettle"><h2>'+mo+'월 정산</h2><p class="lead">남은 야간·공휴일 시간은 OT 휴무와 대체휴무로 상계하고 남은 실제 근무시간이에요. 근무표에서 <b>야간 대체</b>로 쉰 야간은 다른 달에 썼어도 수당에서 빠져요. 급여에서 <b>'+fmtNum(rate)+'배</b>로 계산하세요.'+(adm?' 굵은 칸은 직접 고칠 수 있어요.':'')+'</p>';
-  h+='<div class="tblwrap"><table class="tbl att-tbl"><thead><tr><th scope="col">이름</th><th class="num" scope="col">야간 근무</th><th class="num" scope="col">야간 OT<br><small>×'+fmtNum(rate)+'</small></th><th class="num" scope="col">수납·기타<br>OT</th><th class="num" scope="col">OT 사용</th><th class="num" scope="col">야간 대체<br><small>수당 제외</small></th><th class="num pay" scope="col">남은 야간<br><small>'+fmtNum(rate)+'배 지급</small></th><th class="num" scope="col">공휴일<br>근무</th><th class="num" scope="col">대체휴무</th><th class="num pay" scope="col">남은 공휴일<br><small>'+fmtNum(rate)+'배 지급</small></th><th class="num" scope="col">다음 달로<br>넘기는 OT</th><th scope="col">확인할 점</th></tr></thead><tbody>';
+function attSettleView(ym,teams){var A=attOf(ym),adm=isAdmin()&&!ui.ro,ppl=attPeople(ym,teams),rate=attRule().rate,mo=+ym.slice(5),nx=mo===12?1:mo+1,tot={a:0,b:0,m:0,u:0,s:0,mp:0,n:0,e:0,f:0,h:0,dc:0,du:0,g:0};
+  var h='<section class="panel" id="attSettle"><h2>'+mo+'월 정산</h2><p class="lead"><b>급여에 넣는 OT</b>는 추가근무 OT와 야간 OT예요. 그 달에 쓰고 남은 시간을 실제 근무시간으로 바꿔 보여 줘요. 남은 공휴일은 대체휴무로 상계하고 남은 시간이에요. 근무표에서 <b>야간 대체</b>로 쉰 야간은 다른 달에 썼어도 수당에서 빠져요. 급여에서 <b>'+fmtNum(rate)+'배</b>로 계산하세요. <b>수납 OT</b>는 급여에 넣지 않고 '+nx+'월로 넘어가요.'+(adm?' 굵은 칸 중 야간·공휴일은 직접 고칠 수 있어요.':'')+'</p>';
+  h+='<div class="tblwrap"><table class="tbl att-tbl"><thead><tr><th scope="col" rowspan="2">이름</th><th scope="colgroup" colspan="7" class="grp pay">급여에 넣는 OT (추가근무·야간)</th><th scope="colgroup" colspan="3" class="grp pay">공휴일</th><th scope="colgroup" colspan="3" class="grp">수납 OT · 급여 제외 · 이월</th><th scope="col" rowspan="2">확인할 점</th></tr><tr>'+
+    '<th class="num" scope="col">야간 근무</th><th class="num" scope="col">야간 OT<br><small>×'+fmtNum(rate)+'</small></th><th class="num" scope="col">추가근무<br>OT</th><th class="num" scope="col">그 달<br>OT에서 씀</th><th class="num" scope="col">야간 대체<br><small>수당 제외</small></th><th class="num pay" scope="col">남은 추가근무<br><small>'+fmtNum(rate)+'배 지급</small></th><th class="num pay" scope="col">남은 야간<br><small>'+fmtNum(rate)+'배 지급</small></th>'+
+    '<th class="num" scope="col">공휴일<br>근무</th><th class="num" scope="col">대체휴무</th><th class="num pay" scope="col">남은 공휴일<br><small>'+fmtNum(rate)+'배 지급</small></th>'+
+    '<th class="num" scope="col">수납 OT<br>생김</th><th class="num" scope="col">수납 OT<br>씀</th><th class="num" scope="col">'+nx+'월로<br>넘기는 OT</th></tr></thead><tbody>';
   var lastT='-';
   ppl.forEach(function(x){var R=settleRow(x,ym),L=R.L,tn=x.t?x.t.name:'근무표에 없음 (지문만)';
-    if(tn!==lastT){h+='<tr class="lg-team"><th colspan="12">'+esc(tn)+'</th></tr>';lastT=tn}
-    tot.a+=L.nightMin;tot.b+=L.nightOT;tot.c+=L.dut+L.man;tot.d+=L.use;tot.s+=L.nightSub;tot.n+=R.n;tot.e+=R.H.total;tot.f+=R.H.subN;tot.h+=R.h;tot.g+=Math.max(0,L.bankEnd);
+    if(tn!==lastT){h+='<tr class="lg-team"><th colspan="15">'+esc(tn)+'</th></tr>';lastT=tn}
+    tot.a+=L.nightMin;tot.b+=L.nightOT;tot.m+=L.man;tot.u+=L.payUsed;tot.s+=L.nightSub;tot.mp+=R.manPay;tot.n+=R.n;tot.e+=R.H.total;tot.f+=R.H.subN;tot.h+=R.h;tot.dc+=L.dut;tot.du+=L.useBank;tot.g+=Math.max(0,L.bankEnd);
     var fin=function(q,val,auto){var over=R.fin[q]!==undefined;if(!adm)return '<b>'+(val?h2(val):'')+'</b>';
       return '<input type="number" class="fin-in'+(over?' over':'')+'" step="0.01" min="0" id="fin-'+q+'-'+esc(x.p.id)+'" data-fin="'+q+'" data-k="'+esc(x.p.id)+'" value="'+(over||val?h2(val):'')+'" aria-label="'+esc(x.p.name)+(q==='n'?' 남은 야간':' 남은 공휴일')+'">'+(over?'<button class="fin-rs" data-act="finReset" data-k="'+esc(x.p.id)+'" data-q="'+q+'" title="자동 값 '+h2(auto)+'으로 되돌리기">자동 '+h2(auto)+'</button>':'')};
     h+='<tr><th scope="row"><button class="linkbtn" data-act="attWho" data-k="'+esc(x.p.id)+'">'+esc(x.p.name||'이름 없음')+'</button>'+(R.M.has||!A?'':'<small class="muted"> 지문 없음</small>')+'</th>'+
-      '<td class="num">'+hh(L.nightMin)+'</td><td class="num">'+hh(L.nightOT)+'</td><td class="num">'+hh(L.dut+L.man)+'</td><td class="num">'+(L.use?hh(L.use):'')+'</td><td class="num"'+(L.subList.length?' title="'+esc(L.subList.map(function(z){return z[3]?mdShort(z[0])+' 야간 → '+z[3].map(function(u){return u?mdShort(u):'이월'}).join('·')+' 미리 쓴 OT 채움 '+hLong(z[2]):mdShort(z[0])+' 야간 → '+mdShort(z[1])+'에 씀'}).join(', '))+'"':'')+'>'+(L.nightSub?hh(L.nightSub):'')+'</td>'+
-      '<td class="num pay">'+fin('n',R.n,R.nightPay)+'</td><td class="num">'+hh(R.H.total)+'</td><td class="num">'+(R.H.subN?R.H.subN+'일':'')+'</td><td class="num pay">'+fin('h',R.h,R.holPay)+'</td>'+
-      '<td class="num">'+(L.bankEnd?(L.bankEnd<0?'<span class="bad" title="미리 쓴 OT: 다음에 하는 야간이나 OT로 채워져요">−'+h2(-L.bankEnd/60)+'</span><small class="muted"> 미리 씀</small>':h2(L.bankEnd/60)):'')+'</td>'+
+      '<td class="num">'+hh(L.nightMin)+'</td><td class="num">'+hh(L.nightOT)+'</td><td class="num">'+hh(L.man)+'</td><td class="num"'+(L.payUsed?' title="'+esc('추가근무에서 '+hLong(L.useMan||0)+' · 야간에서 '+hLong(L.useNight||0)+(L.payUsed>(L.useMan||0)+(L.useNight||0)?' · 미리 쓴 OT 채움 '+hLong(L.payUsed-(L.useMan||0)-(L.useNight||0)):''))+'"':'')+'>'+(L.payUsed?hh(L.payUsed):'')+'</td><td class="num"'+(L.subList.length?' title="'+esc(L.subList.map(function(z){return z[3]?mdShort(z[0])+' 야간 → '+z[3].map(function(u){return u?mdShort(u):'이월'}).join('·')+' 미리 쓴 OT 채움 '+hLong(z[2]):mdShort(z[0])+' 야간 → '+mdShort(z[1])+'에 씀'}).join(', '))+'"':'')+'>'+(L.nightSub?hh(L.nightSub):'')+'</td>'+
+      '<td class="num pay"><b>'+(R.manPay?h2(R.manPay):'')+'</b></td><td class="num pay">'+fin('n',R.n,R.nightPay)+'</td><td class="num">'+hh(R.H.total)+'</td><td class="num">'+(R.H.subN?R.H.subN+'일':'')+'</td><td class="num pay">'+fin('h',R.h,R.holPay)+'</td>'+
+      '<td class="num">'+hh(L.dut)+'</td><td class="num">'+(L.useBank?hh(L.useBank):'')+'</td>'+
+      '<td class="num">'+(L.bankEnd?(L.bankEnd<0?'<span class="bad" title="미리 쓴 OT: 다음에 생기는 수납·추가근무·야간 OT로 채워져요">−'+h2(-L.bankEnd/60)+'</span><small class="muted"> 미리 씀</small>':h2(L.bankEnd/60)):'')+'</td>'+
       '<td>'+(R.M.issues?'<button class="tagbtn" data-act="attWho" data-k="'+esc(x.p.id)+'">'+R.M.issues+'건</button>':'')+(R.H.extra.length?'<span class="tag warn">대체휴무 '+R.H.extra.length+'일 근거 없음</span>':'')+(R.fin.x?'<span class="muted"> '+esc(R.fin.x)+'</span>':'')+'</td></tr>'});
-  h+='</tbody><tfoot><tr><th scope="row">합계</th><td class="num">'+hh(tot.a)+'</td><td class="num">'+hh(tot.b)+'</td><td class="num">'+hh(tot.c)+'</td><td class="num">'+hh(tot.d)+'</td><td class="num">'+hh(tot.s)+'</td><td class="num pay"><b>'+h2(tot.n)+'</b></td><td class="num">'+hh(tot.e)+'</td><td class="num">'+(tot.f?tot.f+'일':'')+'</td><td class="num pay"><b>'+h2(tot.h)+'</b></td><td class="num">'+hh(tot.g)+'</td><td></td></tr></tfoot></table></div>';
-  h+='<p class="fine">시간은 소수(6.00 = 6시간)예요. 야간 OT = 야간 근무 × '+fmtNum(rate)+'. OT를 쓰면 수납·기타 OT부터(오래된 것부터) 빠지고, 모자라면 그 달 야간 OT에서 빠져요. 남은 야간 = (야간 OT − 야간에서 쓴 OT) ÷ '+fmtNum(rate)+'. 수납·기타 OT는 다음 달로 넘어가요.</p>';
+  h+='</tbody><tfoot><tr><th scope="row">합계</th><td class="num">'+hh(tot.a)+'</td><td class="num">'+hh(tot.b)+'</td><td class="num">'+hh(tot.m)+'</td><td class="num">'+hh(tot.u)+'</td><td class="num">'+hh(tot.s)+'</td><td class="num pay"><b>'+h2(tot.mp)+'</b></td><td class="num pay"><b>'+h2(tot.n)+'</b></td><td class="num">'+hh(tot.e)+'</td><td class="num">'+(tot.f?tot.f+'일':'')+'</td><td class="num pay"><b>'+h2(tot.h)+'</b></td><td class="num">'+hh(tot.dc)+'</td><td class="num">'+hh(tot.du)+'</td><td class="num">'+hh(tot.g)+'</td><td></td></tr></tfoot></table></div>';
+  h+='<p class="fine">시간은 소수(6.00 = 6시간)예요. 야간 OT = 야간 근무 × '+fmtNum(rate)+'. OT를 쓰면 넘어온 수납 OT부터(오래된 것부터) 빠지고, 모자라면 그 달 추가근무·야간 OT에서 날짜 순서대로 빠져요(‘그 달 OT에서 씀’). 남은 추가근무 = 추가근무 OT 중 쓰지 않은 시간. 남은 야간 = (야간 OT − 야간에서 쓴 OT) ÷ '+fmtNum(rate)+'. 수납 OT는 급여에 넣지 않고 다음 달로 넘어가요.</p>';
   return h+'</section>'}
 function attDetailView(ym,teams){var ppl=attPeople(ym,teams);if(!ppl.length)return '';var sel=ui.attWho&&ppl.filter(function(x){return x.p.id===ui.attWho})[0];
   if(!sel){sel=ppl.filter(function(x){return attMonth(x,ym).issues})[0]||ppl[0];ui.attWho=sel.p.id}
@@ -2470,7 +2500,7 @@ function attDetailView(ym,teams){var ppl=attPeople(ym,teams);if(!ppl.length)retu
   ppl.forEach(function(y){var tn=y.t?y.t.name:'근무표에 없음';if(tn!==lastT){if(lastT!=='-')opts+='</optgroup>';opts+='<optgroup label="'+esc(tn)+'">';lastT=tn}var n=attMonth(y,ym).issues;opts+='<option value="'+esc(y.p.id)+'"'+(y.p.id===x.p.id?' selected':'')+'>'+esc(y.p.name)+(n?' · 확인 '+n:'')+'</option>'});opts+='</optgroup>';
   var h='<section class="panel" id="attDetail"><div class="hb-head"><div class="grow"><h2>날짜별 비교</h2><p class="lead">근무표와 지문 기록을 날짜별로 맞춰 봐요.'+(can?' <b>고치기</b>로 빠진 지문이나 인정 시간을 직접 바꿀 수 있어요.':'')+'</p></div>'+
     '<div class="row"><label for="attWho">직원</label><select id="attWho">'+opts+'</select></div></div>';
-  h+='<div class="chips att-sum"><span class="stat">야간 '+hh(L.nightMin||0)+'h</span><span class="stat">수납·기타 OT '+(L.dut+L.man?hLong(L.dut+L.man):'0')+'</span><span class="stat">OT 사용 '+(L.use?hLong(L.use):'0')+'</span>'+(L.nightSub?'<span class="stat">야간 대체 '+hLong(L.nightSub)+' (수당 제외)</span>':'')+'<span class="stat">공휴일 '+(holSettle(M.days).total?hLong(holSettle(M.days).total):'0')+'</span>'+(M.issues?'<span class="stat warn">확인할 점 '+M.issues+'건</span>':'<span class="stat good">확인할 점 없음</span>')+(x.p.only?'<span class="stat">근무표에 없는 이름</span>':'')+'</div>';
+  h+='<div class="chips att-sum"><span class="stat">야간 '+hh(L.nightMin||0)+'h</span><span class="stat">수납 OT '+(L.dut?hLong(L.dut):'0')+' <small>이월</small></span><span class="stat">추가근무 OT '+(L.man?hLong(L.man):'0')+' <small>급여</small></span><span class="stat">OT 사용 '+(L.use?hLong(L.use):'0')+'</span>'+(L.nightSub?'<span class="stat">야간 대체 '+hLong(L.nightSub)+' (수당 제외)</span>':'')+'<span class="stat">공휴일 '+(holSettle(M.days).total?hLong(holSettle(M.days).total):'0')+'</span>'+(M.issues?'<span class="stat warn">확인할 점 '+M.issues+'건</span>':'<span class="stat good">확인할 점 없음</span>')+(x.p.only?'<span class="stat">근무표에 없는 이름</span>':'')+'</div>';
   h+='<div class="tblwrap"><table class="tbl att-day"><thead><tr><th scope="col">날짜</th><th scope="col">근무표</th><th scope="col">예정</th><th scope="col">출근</th><th scope="col">퇴근</th><th class="num" scope="col">근무</th><th class="num" scope="col">야간</th><th class="num" scope="col">수납 OT</th><th class="num" scope="col">OT 사용</th><th class="num" scope="col">공휴일</th><th scope="col">확인할 점</th>'+(can?'<th scope="col"><span class="vh">고치기</span></th>':'')+'</tr></thead><tbody>';
   M.days.forEach(function(dd){var d=dd.d,q=parts(dd.iso),show=dd.plan||dd.i!==null||dd.o!==null||dd.night||dd.dut||dd.use||dd.hol||dd.sub||(dd.v&&dd.v!=='W'&&d.type!=='closed')||dd.f;if(!show)return;
     var tp=dd.v?TY[dd.v]:null,code=dd.ab?(x.p.abs.why||'휴직'):tp?tp.name:(d.type==='closed'?(d.hol||'휴진'):'—'),pc=(d.dow===0||d.hol)?'sun':d.dow===6?'sat':'';
@@ -2493,7 +2523,7 @@ function attEditor(x,dd){var f=dd.f||{},nOpts=[['','자동'],['0','0'],['30','30
 function attDutView(ym,teams){var eds=teams.filter(function(t){return canTeam(t.id)&&!ui.ro}),rows=[],ds=monthDates(ym),mo=+ym.slice(5);
   teams.forEach(function(t){var ro=roster(ym,t.id);Object.keys(ro.dut||{}).forEach(function(iso){var du=ro.dut[iso];du.s.forEach(function(sid){var p=t.staff.filter(function(q){return q.id===sid})[0];if(p)rows.push({iso:iso,t:t,p:p,time:du.t})})})});
   rows.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:0});
-  var h='<section class="panel" id="attDut"><h2>수납 OT (추가근무 당번)</h2><p class="lead">마지막 환자 수납이 정규 종료보다 늦은 날, 남았던 당번을 기록해요. 넘은 시간을 5분 단위로 '+(attRule().round==='near'?'반올림':'올림')+'하고 '+attRule().bonus+'분을 더한 만큼 OT 휴무가 생겨요.</p>';
+  var h='<section class="panel" id="attDut"><h2>수납 OT (당번)</h2><p class="lead">마지막 환자 수납이 정규 종료보다 늦은 날, 남았던 당번을 기록해요. 수납 OT는 <b>급여에 넣지 않고 다음 달로 넘어가</b> 조퇴·늦출·대체오프로 써요. 넘은 시간을 5분 단위로 '+(attRule().round==='near'?'반올림':'올림')+'하고 '+attRule().bonus+'분을 더한 만큼 OT 휴무가 생겨요.</p>';
   if(eds.length){var t0=new Date(),ti=isoOf(t0.getFullYear(),t0.getMonth()+1,t0.getDate()),day=ui.dutDay&&ds.indexOf(ui.dutDay)>=0?ui.dutDay:ds.indexOf(ti)>=0?ti:ds[0],cur=null;
     eds.forEach(function(t){var du=roster(ym,t.id).dut[day];if(du&&!cur)cur=du});
     if(ui.dutFor!==day){ui.dutFor=day;ui.dutTime=cur?cur.t:'';ui.dutSel={};eds.forEach(function(t){var du=roster(ym,t.id).dut[day];if(du)du.s.forEach(function(s){ui.dutSel[s]=1})})}
@@ -2503,7 +2533,7 @@ function attDutView(ym,teams){var eds=teams.filter(function(t){return canTeam(t.
     h+='<div class="row"><button class="btn primary" data-act="dutSave">'+(cur?'고친 내용 적용':'기록하기')+'</button>'+(cur?'<button class="btn" data-act="dutDel">이날 기록 지우기</button>':'')+'</div></div>'}
   h+='<h3 class="lg-h">'+mo+'월 기록 '+(rows.length?rows.length+'건':'')+'</h3>';
   if(!rows.length)return h+'<p class="muted" style="margin:0">이번 달 수납 OT 기록이 없어요.</p></section>';
-  h+='<div class="tblwrap"><table class="tbl att-dut"><thead><tr><th scope="col">추가근무 날짜</th><th scope="col">당번</th><th scope="col">수납 시간</th><th class="num" scope="col">OT 휴무</th><th scope="col">사용한 날</th><th class="num" scope="col">남음</th></tr></thead><tbody>';
+  h+='<div class="tblwrap"><table class="tbl att-dut"><thead><tr><th scope="col">날짜</th><th scope="col">당번</th><th scope="col">수납 시간</th><th class="num" scope="col">OT 휴무</th><th scope="col">사용한 날</th><th class="num" scope="col">남음</th></tr></thead><tbody>';
   rows.forEach(function(r){var q=parts(r.iso),m=dutMin(r.iso,r.time),L=ledgerAt({p:r.p,t:r.t},ym),e=L.entries.filter(function(z){return z.kind==='dut'&&z.iso===r.iso})[0],uses=e?e.uses.filter(function(u){return u[0]}).map(function(u){var w=parts(u[0]);return w[1]+'/'+w[2]+(u[1]<e.m?' ('+u[1]+'분)':'')}):[];
     h+='<tr><th scope="row">'+q[1]+'/'+q[2]+' ('+DOWK[di(r.iso).dow]+')</th><td>'+esc(r.p.name)+'</td><td class="tm">'+esc(r.time)+'</td><td class="num">'+(m?m+'분':'<span class="muted">정규 시간 안</span>')+'</td><td>'+(uses.join(', ')||'')+'</td><td class="num">'+(e&&e.left?e.left+'분':'')+'</td></tr>'});
   h+='</tbody></table></div><p class="fine">사용한 날은 근무표의 ‘OT 조퇴·OT 늦출·OT 하루·대체오프’를 오래된 기록부터 채워서 보여 줘요. 다음 달에 써도 이어서 계산돼요.</p>';
@@ -2519,15 +2549,15 @@ function attRulesView(){var r=attRule(),adm=isAdmin()&&!ui.ro;
     '<div class="row"><label>평일 정규 종료 <input type="time" data-ar="wEnd" value="'+r.wEnd+'"></label><label>야간 있는 날 종료 <input type="time" data-ar="nEnd" value="'+r.nEnd+'"></label><label>토요일 정규 종료 <input type="time" data-ar="sEnd" value="'+r.sEnd+'"></label></div><p class="fine">'+(MODE==='server'?'바꾸면 바로 자동 저장돼요.':'바꾼 뒤 위의 ‘저장’을 누르세요.')+' 진료 시간 설정과 따로 근태 계산에만 써요.</p></div>';
   return h+'</details>'}
 function attCsv(ym){var teams=visibleTeams(),ppl=attPeople(ym,teams),rate=attRule().rate,rows=[[S.clinic+' '+ymLabel(ym)+' 근태 정산']];
-  rows.push(['구분','팀','성명','야간 근무(시간)','야간 OT(×'+rate+')','수납·기타 OT(시간)','OT 사용(시간)','야간 대체(시간, 수당 제외)','남은 야간 근무('+rate+'배 지급)','공휴일 근무(시간)','대체휴무(일)','남은 공휴일 근무('+rate+'배 지급)','다음 달로 넘기는 OT(시간)','확인할 점','메모']);
-  ppl.forEach(function(x){var R=settleRow(x,ym),L=R.L;rows.push([ymLabel(ym),x.t?x.t.name:'근무표에 없음',x.p.name,h2(L.nightMin/60),h2(L.nightOT/60),h2((L.dut+L.man)/60),h2(L.use/60),h2(L.nightSub/60),h2(R.n),h2(R.H.total/60),R.H.subN,h2(R.h),h2(L.bankEnd/60),R.M.issues,R.fin.x||''])});
+  rows.push(['구분','팀','성명','야간 근무(시간)','야간 OT(×'+rate+')','추가근무 OT(시간)','그 달 OT에서 쓴 시간','야간 대체(시간, 수당 제외)','남은 추가근무('+rate+'배 지급)','남은 야간 근무('+rate+'배 지급)','공휴일 근무(시간)','대체휴무(일)','남은 공휴일 근무('+rate+'배 지급)','수납 OT 생김(시간, 급여 제외)','수납 OT 씀(시간)','다음 달로 넘기는 수납 OT(시간)','확인할 점','메모']);
+  ppl.forEach(function(x){var R=settleRow(x,ym),L=R.L;rows.push([ymLabel(ym),x.t?x.t.name:'근무표에 없음',x.p.name,h2(L.nightMin/60),h2(L.nightOT/60),h2(L.man/60),h2(L.payUsed/60),h2(L.nightSub/60),h2(R.manPay),h2(R.n),h2(R.H.total/60),R.H.subN,h2(R.h),h2(L.dut/60),h2(L.useBank/60),h2(L.bankEnd/60),R.M.issues,R.fin.x||''])});
   return '\uFEFF'+rows.map(function(r){return r.map(csvCell).join(',')}).join('\r\n')}
 function attPrint(ym){var teams=visibleTeams(),ppl=attPeople(ym,teams),rate=attRule().rate;
   var css='@page{size:A4;margin:12mm}body{font-family:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#17211E;font-size:11px;margin:0}h1{font-size:16px;margin:0 0 8px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #BFC8C4;padding:4px 6px;text-align:center}thead th{background:#E2EFDA}tbody th{text-align:left;background:#F2F5F3}.pay{background:#FFF2CC;font-weight:600}.team td{background:#EAF0ED;text-align:left;font-weight:600}';
-  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' 근태 정산 '+ymLabel(ym))+'</title><style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' 근태 정산 · '+ymLabel(ym)+'</h1><table><thead><tr><th>성명</th><th>야간 근무</th><th>수납·기타 OT</th><th>OT 사용</th><th>야간 실제 근무시간<br>('+rate+'배 적용)</th><th>공휴일 근무</th><th>대체휴무</th><th>공휴일 실제 근무시간<br>('+rate+'배 적용)</th></tr></thead><tbody>',last='-';
-  ppl.forEach(function(x){var R=settleRow(x,ym),L=R.L,tn=x.t?x.t.name:'근무표에 없음';if(tn!==last){h+='<tr class="team"><td colspan="8">'+esc(tn)+'</td></tr>';last=tn}
-    h+='<tr><th>'+esc(x.p.name)+'</th><td>'+hh(L.nightMin)+'</td><td>'+hh(L.dut+L.man)+'</td><td>'+hh(L.use)+'</td><td class="pay">'+(R.n?h2(R.n):'')+'</td><td>'+hh(R.H.total)+'</td><td>'+(R.H.subN||'')+'</td><td class="pay">'+(R.h?h2(R.h):'')+'</td></tr>'});
-  return h+'</tbody></table><script>window.addEventListener("load",function(){setTimeout(function(){window.print()},400)})<\/script></body></html>'}
+  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' 근태 정산 '+ymLabel(ym))+'</title><style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' 근태 정산 · '+ymLabel(ym)+'</h1><table><thead><tr><th rowspan="2">성명</th><th colspan="5">급여에 넣는 OT</th><th colspan="3">공휴일</th><th colspan="2">수납 OT (급여 제외 · 이월)</th></tr><tr><th>야간 근무</th><th>추가근무 OT</th><th>그 달 OT에서 씀</th><th>추가근무 실제 시간<br>('+rate+'배 적용)</th><th>야간 실제 근무시간<br>('+rate+'배 적용)</th><th>공휴일 근무</th><th>대체휴무</th><th>공휴일 실제 근무시간<br>('+rate+'배 적용)</th><th>생김 · 씀</th><th>다음 달로</th></tr></thead><tbody>',last='-';
+  ppl.forEach(function(x){var R=settleRow(x,ym),L=R.L,tn=x.t?x.t.name:'근무표에 없음';if(tn!==last){h+='<tr class="team"><td colspan="11">'+esc(tn)+'</td></tr>';last=tn}
+    h+='<tr><th>'+esc(x.p.name)+'</th><td>'+hh(L.nightMin)+'</td><td>'+hh(L.man)+'</td><td>'+hh(L.payUsed)+'</td><td class="pay">'+(R.manPay?h2(R.manPay):'')+'</td><td class="pay">'+(R.n?h2(R.n):'')+'</td><td>'+hh(R.H.total)+'</td><td>'+(R.H.subN||'')+'</td><td class="pay">'+(R.h?h2(R.h):'')+'</td><td>'+(L.dut||L.useBank?hh(L.dut)+' · '+hh(L.useBank):'')+'</td><td>'+(L.bankEnd?h2(L.bankEnd/60):'')+'</td></tr>'});
+  return h+'</tbody></table><p style="font-size:10px;color:#555">수납 OT는 급여에 넣지 않고 다음 달로 넘어가요. 추가근무·야간·공휴일 실제 시간에 '+rate+'배를 적용하세요.</p><script>window.addEventListener("load",function(){setTimeout(function(){window.print()},400)})<\/script></body></html>'}
 
 /* ----- 저장 기록 · 되돌리기 (server keeps the state before each save) ----- */
 function histPanel(){if(!ui.histOpen||MODE!=='server'||!canEditAny())return '';var H=ui.hist||{loading:true,items:[]};
@@ -2780,7 +2810,7 @@ function teamPanel(t,admin){var tid=t.id,n=t.need,h='<section class="panel"><h2>
   if(xg.length)h+='<p class="fine">관리자가 정한 묶음: '+xg.join(', ')+(isAdmin()?' · ‘생성 조건’에서 고쳐요.':' · 관리자만 고칠 수 있어요.')+'</p>';
   h+='</div>';
   h+='<p class="fine">‘순서’의 ▲▼로 직원 순서를 바꾸면 달력·표·인쇄에 그 순서대로 나와요. 육아휴직·출산휴가처럼 오래 쉬는 직원은 ‘휴직’에서 기간을 정하세요.</p>';
-  h+='<p class="fine">연차는 <b>입사일</b>을 넣은 직원은 입사일 기준(매년 입사한 날에 새로 생기고, 그날부터 연차 번호 Y1부터 다시 세요), 비워 두면 1월 1일 기준으로 세요. 입사일이 있으면 ‘총 연차’를 비워도 근로기준법 일수(1년 미만은 한 달 개근마다 1일·최대 11일, 1년 15일, 3년차부터 2년마다 1일 더·최대 25일)로 자동 계산하고, 병원 기준이 다르면 직접 넣으면 돼요. ‘총 연차’·‘앞서 씀’은 위에서 보는 달의 말일이 속한 연차 기간 값이에요. ‘앞서 씀’은 이 프로그램을 쓰기 전에 그 기간에 이미 쓴 연차로, 달력의 연차 번호(Y11처럼)를 이어서 세요. ‘OT 이월’은 지금까지 쌓여 있던 OT 시간이에요. 남은 연차와 OT는 근무표 맨 아래 ‘연차·OT 현황’에서 봐요.</p>';
+  h+='<p class="fine">연차는 <b>입사일</b>을 넣은 직원은 입사일 기준(매년 입사한 날에 새로 생기고, 그날부터 연차 번호 Y1부터 다시 세요), 비워 두면 1월 1일 기준으로 세요. 입사일이 있으면 ‘총 연차’를 비워도 근로기준법 일수(1년 미만은 한 달 개근마다 1일·최대 11일, 1년 15일, 3년차부터 2년마다 1일 더·최대 25일)로 자동 계산하고, 병원 기준이 다르면 직접 넣으면 돼요. ‘총 연차’·‘앞서 씀’은 위에서 보는 달의 말일이 속한 연차 기간 값이에요. ‘앞서 씀’은 이 프로그램을 쓰기 전에 그 기간에 이미 쓴 연차로, 달력의 연차 번호(Y11처럼)를 이어서 세요. ‘OT 이월’은 지금까지 쌓여 있던 OT 시간이에요(수납 OT처럼 다음 달로 넘어가요). 남은 연차와 OT는 근무표 맨 아래 ‘연차·OT 현황’에서 봐요.</p>';
   h+='<p class="fine">‘평소 근무시간’은 매일 늦게 출근하거나 일찍 퇴근하는 직원(예: 단축근무)에게 30분 단위로 정해요. 하루만 다르면 근무표에서 ‘시간 조정’으로 칠하세요.</p>';
   h+='<p class="fine">‘주 근무일’은 토요일을 포함해 일주일에 나오는 날 수예요. 월~토 진료에 주 5일이면 매주 하루씩 휴무가 정해지고, 토요일에 나온 사람은 평일 하루를 쉬어요. 파트타임은 나올 수 있는 요일만 켜 두세요.</p></section>';
   return h}
