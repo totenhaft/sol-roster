@@ -5,6 +5,7 @@
  *  - 근무표 데이터를 관리자(이 스크립트를 만든 사람)의 구글 드라이브에 JSON 파일 하나로 저장해요.
  *  - 관리자 PIN, 팀장 PIN, 열람 PIN으로 누가 무엇을 고칠 수 있는지 확인해요.
  *  - 여러 팀장이 동시에 저장해도 서로의 팀을 덮어쓰지 않도록 팀·달 단위로 저장해요.
+ *  - 휴가 신청(연차·출산휴가)을 따로 기록하고, 결재가 끝난 신청서는 PDF로 드라이브 폴더에 저장해요.
  *
  * 설치 방법은 README.md를 보세요. 이 파일은 고치지 않고 그대로 붙여 넣으면 돼요.
  */
@@ -50,6 +51,13 @@ function handle_(req) {
     case 'saveArticle': return withLock_(function () { return saveArticle_(req); });
     case 'addArticles': return withLock_(function () { return addArticles_(req); });
     case 'deleteArticle': return withLock_(function () { return deleteArticle_(req); });
+    case 'staffPin': return withLock_(function () { return staffPin_(req); });
+    case 'leaveMine': return leaveMine_(req);
+    case 'leaveList': return leaveList_(req);
+    case 'leaveDoc': return leaveDoc_(req);
+    case 'leaveSubmit': return withLock_(function () { return leaveSubmit_(req); });
+    case 'leaveAct': return withLock_(function () { return leaveAct_(req); });
+    case 'leavePdf': return withLock_(function () { return leavePdf_(req); });
   }
   return { ok: false, error: 'unknown_action' };
 }
@@ -196,7 +204,7 @@ function pinsInfo_(d) {
 }
 
 /* ---------- actions ---------- */
-var VERSION = 27;
+var VERSION = 28;
 function statusOf_(d, p) {
   return {
     ok: true, version: VERSION, hasAdmin: !!p.ADMIN_PIN, viewPin: !!p.VIEW_PIN, clinic: d.config.clinic,
@@ -243,7 +251,9 @@ function load_(req) {
   if (a && a.role === 'admin') months.forEach(function (m) { if (m >= cut) recent[m] = att[m]; });
   else months = [];
   d.att = recent;
-  return { ok: true, data: d, pins: pinsInfo_(d), me: a ? meOf_(a) : null, status: st, attMonths: months, serverTime: Date.now() };
+  // 휴가 신청: 직원 PIN을 만든 사람(번호만)과, 팀장·관리자에게는 처리할 신청 수
+  var spins = []; try { spins = Object.keys(JSON.parse(p.STAFF_PINS || '{}')); } catch (err) { spins = []; }
+  return { ok: true, data: d, pins: pinsInfo_(d), me: a ? meOf_(a) : null, status: st, attMonths: months, serverTime: Date.now(), spins: spins, leaveTodo: leaveTodo_(a, p) };
 }
 
 /** 취업규칙 페이지(rules.html)용: '관리자·팀장만' 글은 관리자·팀장에게만 보내요 */
@@ -927,4 +937,438 @@ function restore_(req) {
   // 팀을 지울 때 그 팀장 등록(PIN)도 지워져요. PIN은 저장 기록에 남기지 않으니 다시 등록해야 해요.
   var noLeader = p[0] === 't' && !leaders_().some(function (l) { return l.teamId === p[1]; });
   return { ok: true, label: it.label, noLeader: noLeader };
+}
+
+/* ---------- 9. 휴가 신청 (연차·반차·반반차·출산전후휴가) ----------
+ * 직원이 이름과 '직원 PIN'으로 신청 → 팀장 승인 → 관리자 최종 승인 → 근무표에 자동 반영.
+ * 승인 전에는 직원이 바로 철회하고, 승인 뒤에는 '취소 요청'을 하면 팀장·관리자가 취소해요(근무표에서도 빠져요).
+ * 신청 기록은 '솔안과_휴가신청.json' 파일에 따로 쌓고 지우지 않아요 (근로기준법 제42조: 휴가 서류 3년 보존).
+ * 승인·반려·취소가 끝나면 A4 휴가 신청서(PDF)를 아래 폴더 안 연도별 폴더에 저장해요. */
+var LEAVE_FILE_NAME = '솔안과_휴가신청.json';
+var LEAVE_FOLDER_ID = '1t30PFxfoLV706mTRANgG9iFVYFYUUxGo';   // 구글 드라이브 '3. 연차 신청서' 폴더
+var LV_LABEL = { V: '연차', H: '반차', Q: '반반차', M: '출산전후휴가' };
+var LV_CODE_NAME = { V: '연차(종일)', HA: '오전 반차', HP: '오후 반차', Q1: '오전 반반차(앞)', Q2: '오전 반반차(뒤)', Q3: '오후 반반차(앞)', Q4: '오후 반반차(뒤)' };
+var LV_ST = { w1: '팀장 승인 대기', w2: '관리자 승인 대기', ok: '승인', no: '반려', drop: '철회', cx: '취소' };
+var SPIN_FAILS = 5;            // 직원 PIN을 이만큼 틀리면 그 직원만 10분 잠겨요
+
+function leaveFile_() {
+  var p = props_(), id = p.getProperty('LEAVE_FILE_ID');
+  if (id) { try { return DriveApp.getFileById(id); } catch (err) { /* 지워졌으면 새로 만들어요 */ } }
+  var f = DriveApp.createFile(LEAVE_FILE_NAME, JSON.stringify({ v: 1, seq: {}, items: [] }), 'application/json');
+  p.setProperty('LEAVE_FILE_ID', f.getId());
+  return f;
+}
+function readLeave_() {
+  var L = JSON.parse(leaveFile_().getBlob().getDataAsString('UTF-8') || '{}');
+  if (!Array.isArray(L.items)) L.items = [];
+  L.seq = L.seq || {};
+  return L;
+}
+function writeLeave_(L, d) {
+  leaveFile_().setContent(JSON.stringify(L));
+  // 근무표를 열 때 '처리할 신청 n건'을 빨리 보여 주려고 요약만 따로 둬요
+  var tidOf = sidTeams_(d), w1 = {}, cx = {}, w2 = 0;
+  L.items.forEach(function (r) {
+    var tid = tidOf[r.sid] || r.teamId;
+    if (r.st === 'w1') w1[tid] = (w1[tid] || 0) + 1;
+    else if (r.st === 'w2') w2++;
+    else if (r.st === 'ok' && r.cxq) cx[tid] = (cx[tid] || 0) + 1;
+  });
+  props_().setProperty('LEAVE_SUM', JSON.stringify({ w1: w1, w2: w2, cx: cx }));
+}
+function leaveTodo_(a, p) {
+  if (!a || (a.role !== 'admin' && a.role !== 'leader')) return 0;
+  var s; try { s = JSON.parse(p.LEAVE_SUM || '{}'); } catch (err) { s = {}; }
+  var w1 = s.w1 || {}, cx = s.cx || {}, sum = function (o) { return Object.keys(o).reduce(function (n, k) { return n + o[k]; }, 0); };
+  return a.role === 'admin' ? sum(w1) + (s.w2 || 0) + sum(cx) : (w1[a.teamId] || 0) + (cx[a.teamId] || 0);
+}
+function sidTeams_(d) {
+  var m = {};
+  (d.config.teamOrder || []).forEach(function (tid) { ((d.teams[tid] || {}).staff || []).forEach(function (p) { m[p.id] = tid; }); });
+  return m;
+}
+function findStaff_(d, sid) {
+  var order = d.config.teamOrder || [];
+  for (var i = 0; i < order.length; i++) {
+    var t = d.teams[order[i]];
+    if (!t) continue;
+    for (var j = 0; j < (t.staff || []).length; j++) if (t.staff[j].id === sid) return { t: t, p: t.staff[j] };
+  }
+  return null;
+}
+
+/* 직원 PIN: 직원마다 하나. 해시에 직원 번호를 섞어서 관리자·팀장 PIN과 겹쳐도 상관없어요 */
+function staffPins_() { try { return JSON.parse(props_().getProperty('STAFF_PINS') || '{}'); } catch (err) { return {}; } }
+function saveStaffPins_(o) { props_().setProperty('STAFF_PINS', JSON.stringify(o)); }
+function spinHash_(sid, spin) { return hash_('staff:' + sid + ':' + String(spin)); }
+function spinLocked_(sid) { return Number(CacheService.getScriptCache().get('sf:' + sid) || 0) >= SPIN_FAILS; }
+function spinFail_(sid) { var c = CacheService.getScriptCache(), k = 'sf:' + sid; c.put(k, String(Number(c.get(k) || 0) + 1), LOCK_SECONDS); }
+/** 직원 본인 확인 (이름 + 직원 PIN) */
+function staffAuth_(d, sid, spin) {
+  sid = str_(sid, 20);
+  var L = findStaff_(d, sid);
+  if (!L) return { error: 'not_found', message: '직원 명단에서 찾을 수 없어요. 새로고침하세요.' };
+  if (spinLocked_(sid)) return { error: 'locked' };
+  var h = staffPins_()[sid];
+  if (!h) return { error: 'nospin' };
+  if (h !== spinHash_(sid, spin)) { spinFail_(sid); return { error: 'spin' }; }
+  return L;
+}
+/** 직원 PIN 만들기(처음) · 바꾸기(지금 PIN 필요) · 관리자가 초기화 */
+function staffPin_(req) {
+  var d = readData_(), sid = str_(req.sid, 20), pins = staffPins_();
+  if (req.reset) {
+    var a = requireAdmin_(req.pin);
+    if (a.error) return { ok: false, error: a.error };
+    delete pins[sid];
+    saveStaffPins_(pins);
+    CacheService.getScriptCache().remove('sf:' + sid);
+    return { ok: true, spins: Object.keys(pins) };
+  }
+  var L = findStaff_(d, sid);
+  if (!L) return { ok: false, error: 'not_found', message: '직원 명단에서 찾을 수 없어요. 새로고침하세요.' };
+  var np = String(req.spin || '');
+  if (np.length < 4 || np.length > 12) return { ok: false, error: 'weak' };
+  if (pins[sid]) {
+    var s = staffAuth_(d, sid, req.old);
+    if (s.error) return { ok: false, error: s.error === 'spin' ? 'old' : s.error };
+  }
+  pins[sid] = spinHash_(sid, np);
+  saveStaffPins_(pins);
+  return { ok: true, spins: Object.keys(pins) };
+}
+
+function isoOk_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); }
+function dayDiff_(a, b) {
+  var A = a.split('-').map(Number), B = b.split('-').map(Number);
+  return Math.round((Date.UTC(B[0], B[1] - 1, B[2]) - Date.UTC(A[0], A[1] - 1, A[2])) / 86400000);
+}
+function isSelf_(a, r) { return a.role === 'leader' && a.teamId === r.teamId && String(a.name || '').replace(/\s/g, '') === String(r.name || '').replace(/\s/g, ''); }
+/** 팀장 본인이 신청했거나 팀에 팀장 등록이 없으면 바로 관리자 승인 단계로 가요 */
+function hasLeader_(tid, name) {
+  var n = String(name || '').replace(/\s/g, '');
+  return leaders_().some(function (l) { return l.teamId === tid && String(l.name || '').replace(/\s/g, '') !== n; });
+}
+function lvDaysOf_(r) {
+  if (r.kind === 'M') return null;
+  return (r.days || []).map(function (x) { return x.iso; });
+}
+function lvOverlap_(a, b) {
+  if (a.kind === 'M' || b.kind === 'M') return a.from <= b.to && b.from <= a.to;
+  var s = {}; lvDaysOf_(a).forEach(function (x) { s[x] = 1; });
+  return lvDaysOf_(b).some(function (x) { return s[x]; });
+}
+function lvPublic_(r) {
+  var o = copy_(r);
+  delete o.applied; delete o.absPrev; delete o.absSet;
+  return o;
+}
+function lvLog_(r, by, t) { (r.log || (r.log = [])).push({ at: Date.now(), by: by, t: t }); }
+
+/** 직원: 신청하기 */
+function leaveSubmit_(req) {
+  var d = readData_(), S = staffAuth_(d, req.sid, req.spin);
+  if (S.error) return { ok: false, error: S.error, message: S.message };
+  var x = req.item || {}, kind = pick_(x.kind, ['V', 'H', 'Q', 'M'], ''), from = String(x.from || ''), to = String(x.to || '');
+  if (!kind || !isoOk_(from)) return { ok: false, error: 'bad_request', message: '휴가 종류와 날짜를 확인하세요.' };
+  var r = { id: 'LV' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), sid: S.p.id, name: S.p.name, teamId: S.t.id, teamName: S.t.name,
+    kind: kind, label: LV_LABEL[kind], reason: str_(x.reason, 100).trim(), at: Date.now(), log: [] };
+  if (kind === 'M') {
+    if (!isoOk_(to) || to < from) return { ok: false, error: 'bad_request', message: '출산전후휴가 끝나는 날을 확인하세요.' };
+    var n = dayDiff_(from, to) + 1;
+    if (n > 150) return { ok: false, error: 'bad_request', message: '한 번에 150일까지 신청할 수 있어요.' };
+    r.from = from; r.to = to; r.amount = n; r.days = [];
+  } else {
+    var allow = kind === 'V' ? ['V'] : kind === 'H' ? ['HA', 'HP'] : ['Q1', 'Q2', 'Q3', 'Q4'], seen = {};
+    var days = (Array.isArray(x.days) ? x.days : []).filter(function (e) {
+      if (!e || !isoOk_(e.iso) || seen[e.iso] || allow.indexOf(e.code) < 0) return false;
+      seen[e.iso] = 1; return true;
+    }).map(function (e) { return { iso: e.iso, code: e.code }; }).sort(function (a, b) { return a.iso < b.iso ? -1 : 1; });
+    if (!days.length) return { ok: false, error: 'bad_request', message: '쉴 날짜를 하나 이상 고르세요.' };
+    if (kind !== 'V' && days.length !== 1) return { ok: false, error: 'bad_request', message: '반차·반반차는 하루씩 신청하세요.' };
+    if (days.length > 31 || dayDiff_(days[0].iso, days[days.length - 1].iso) > 62) return { ok: false, error: 'bad_request', message: '연차는 한 번에 31일까지 신청할 수 있어요.' };
+    r.days = days; r.from = days[0].iso; r.to = days[days.length - 1].iso;
+    r.amount = kind === 'V' ? days.length : kind === 'H' ? 0.5 : 0.25;
+    var rm = Number(x.remain);
+    r.remain = isFinite(rm) && x.remain !== null && x.remain !== '' ? Math.round(rm * 100) / 100 : null;
+  }
+  var L = readLeave_();
+  var clash = L.items.filter(function (o) { return o.sid === r.sid && (o.st === 'w1' || o.st === 'w2' || o.st === 'ok') && lvOverlap_(o, r); })[0];
+  if (clash) return { ok: false, error: 'overlap', message: '이미 신청한 휴가와 날짜가 겹쳐요 (' + clash.label + ' ' + clash.from + (clash.to !== clash.from ? '~' + clash.to : '') + ').' };
+  var y = r.from.slice(0, 4);
+  L.seq[y] = (L.seq[y] || 0) + 1;
+  r.no = y + '-' + ('000' + L.seq[y]).slice(-4);
+  r.st = hasLeader_(r.teamId, r.name) ? 'w1' : 'w2';
+  lvLog_(r, r.name, '신청');
+  L.items.unshift(r);
+  writeLeave_(L, d);
+  return { ok: true, item: lvPublic_(r) };
+}
+
+/** 직원: 내 신청 목록 (PIN 확인을 겸해요) */
+function leaveMine_(req) {
+  var d = readData_(), S = staffAuth_(d, req.sid, req.spin);
+  if (S.error) return { ok: false, error: S.error, message: S.message };
+  var items = readLeave_().items.filter(function (r) { return r.sid === S.p.id; }).map(lvPublic_);
+  return { ok: true, me: { sid: S.p.id, name: S.p.name, teamId: S.t.id }, items: items };
+}
+
+/** 팀장·관리자: 처리할 신청과 지난 기록 (연도별). 처리할 것은 연도와 상관없이 모두 */
+function leaveList_(req) {
+  var a = auth_(req.pin);
+  if (a.error) return { ok: false, error: a.error };
+  if (a.role !== 'admin' && a.role !== 'leader') return { ok: false, error: 'forbidden' };
+  var d = readData_(), tidOf = sidTeams_(d), y = String(req.year || ''), years = {};
+  var items = readLeave_().items.filter(function (r) {
+    if (a.role === 'leader' && (tidOf[r.sid] || r.teamId) !== a.teamId && r.teamId !== a.teamId) return false;
+    years[r.from.slice(0, 4)] = 1;
+    return r.st === 'w1' || r.st === 'w2' || (r.st === 'ok' && r.cxq) || !y || r.from.slice(0, 4) === y || r.to.slice(0, 4) === y;
+  }).map(lvPublic_);
+  return { ok: true, items: items, years: Object.keys(years).sort().reverse(), spins: a.role === 'admin' ? Object.keys(staffPins_()) : null };
+}
+
+/* 근무표에 넣을 칸: 원래 야간이었던 날의 오전 반차·반반차는 야간을 그대로 둬요 (근무표 화면에서 넣을 때와 같아요) */
+function lvIsNight_(d, c) {
+  c = String(c || '');
+  if (c === 'N' || c === 'HN' || /^Q[1-4]N$/.test(c)) return true;
+  if (c.length > 1 && c.slice(-1) === 'N') { var b = c.slice(0, -1); return (d.config.types || []).some(function (t) { return t.id === b && t.kind === 'out'; }); }
+  return false;
+}
+function lvCell_(d, code, prev) {
+  if (!lvIsNight_(d, prev)) return code;
+  if (code === 'HA') return 'HN';
+  if (/^Q[1-4]$/.test(code)) return code + 'N';
+  return code;
+}
+function blankRoster_() { return { cells: {}, locks: {}, reqs: {}, adj: {}, memo: {}, notes: {}, place: {}, vis: {}, ot: {}, dut: {}, gen: false, updatedAt: 0 }; }
+function sameAbs_(a, b) { return !!a && !!b && a.from === b.from && (a.to || '') === (b.to || '') && a.why === b.why; }
+/** 승인되면 근무표에 넣어요. 바꾼 칸은 취소할 때 되돌릴 수 있게 원래 값을 기억해요 */
+function lvApply_(d, r, by, out) {
+  var L = findStaff_(d, r.sid);
+  if (!L) throw new Error('직원 명단에서 ' + r.name + ' 님을 찾을 수 없어요.');
+  var now = Date.now(), hist = [], seen = {};
+  if (r.kind === 'M') {
+    var t = L.t;
+    hist.push({ k: 't|' + t.id, team: t.id, label: (t.name || '팀') + ' 직원 명단', prev: copy_(t), by: by, nm: true });
+    r.absPrev = L.p.abs ? copy_(L.p.abs) : null;
+    L.p.abs = { from: r.from, to: r.to, why: '출산휴가' };
+    r.absSet = copy_(L.p.abs);
+    t.updatedAt = now; t.updatedBy = by;
+    out.teams[t.id] = { updatedAt: now, updatedBy: by, abs: {} };
+    out.teams[t.id].abs[r.sid] = L.p.abs;
+  } else {
+    var tid = L.t.id;
+    r.applied = [];
+    r.days.forEach(function (x) {
+      var ym = x.iso.slice(0, 7), m = d.sched[ym] || (d.sched[ym] = {}), key = ym + '|' + tid;
+      if (!seen[key]) { seen[key] = 1; hist.push({ k: 'r|' + key, team: tid, label: (L.t.name || '팀') + ' ' + ymLabel_(ym) + ' 근무표', prev: m[tid] ? copy_(m[tid]) : null, by: by, nm: true }); }
+      var ro = m[tid] || (m[tid] = blankRoster_());
+      ro.cells = ro.cells || {}; ro.locks = ro.locks || {};
+      var cells = ro.cells[r.sid] || (ro.cells[r.sid] = {}), locks = ro.locks[r.sid] || (ro.locks[r.sid] = {});
+      var prev = cells[x.iso] || '', code = lvCell_(d, x.code, prev);
+      r.applied.push({ iso: x.iso, tid: tid, prev: prev, pl: locks[x.iso] ? 1 : 0, code: code });
+      cells[x.iso] = code; locks[x.iso] = 1;
+    });
+    Object.keys(seen).forEach(function (key) {
+      var p = key.split('|'), ro = d.sched[p[0]][p[1]];
+      ro.updatedAt = now; ro.updatedBy = by;
+      (out.sched[p[0]] || (out.sched[p[0]] = {}))[p[1]] = ro;
+    });
+  }
+  histAdd_(hist);
+}
+/** 취소되면 근무표에서 빼요. 그 사이에 누가 그 칸을 직접 바꿨으면 그 칸은 그대로 둬요 */
+function lvRevert_(d, r, by, out) {
+  var now = Date.now(), hist = [], seen = {}, kept = 0;
+  if (r.kind === 'M') {
+    var L = findStaff_(d, r.sid);
+    if (L && sameAbs_(L.p.abs, r.absSet)) {
+      var t = L.t;
+      hist.push({ k: 't|' + t.id, team: t.id, label: (t.name || '팀') + ' 직원 명단', prev: copy_(t), by: by, nm: true });
+      L.p.abs = r.absPrev || null;
+      t.updatedAt = now; t.updatedBy = by;
+      out.teams[t.id] = { updatedAt: now, updatedBy: by, abs: {} };
+      out.teams[t.id].abs[r.sid] = L.p.abs;
+    } else kept++;
+  } else {
+    (r.applied || []).forEach(function (x) {
+      var ym = x.iso.slice(0, 7), ro = (d.sched[ym] || {})[x.tid], key = ym + '|' + x.tid;
+      var cells = ro && ro.cells && ro.cells[r.sid];
+      if (!cells || cells[x.iso] !== x.code) { kept++; return; }
+      if (!seen[key]) { seen[key] = 1; hist.push({ k: 'r|' + key, team: x.tid, label: ((d.teams[x.tid] || {}).name || '팀') + ' ' + ymLabel_(ym) + ' 근무표', prev: copy_(ro), by: by, nm: true }); }
+      if (x.prev) cells[x.iso] = x.prev; else delete cells[x.iso];
+      if (!Object.keys(cells).length) delete ro.cells[r.sid];
+      var locks = (ro.locks || (ro.locks = {}))[r.sid] || {};
+      if (x.pl) locks[x.iso] = 1; else delete locks[x.iso];
+      if (Object.keys(locks).length) ro.locks[r.sid] = locks; else delete ro.locks[r.sid];
+    });
+    Object.keys(seen).forEach(function (key) {
+      var p = key.split('|'), ro = d.sched[p[0]][p[1]];
+      ro.updatedAt = now; ro.updatedBy = by;
+      (out.sched[p[0]] || (out.sched[p[0]] = {}))[p[1]] = ro;
+    });
+  }
+  histAdd_(hist);
+  return kept;
+}
+
+/** 승인·반려·취소·철회. 팀장·관리자는 pin, 직원은 sid + spin */
+function leaveAct_(req) {
+  var d = readData_(), act = String(req.act || ''), why = str_(req.why, 100).trim(), a = null, S = null;
+  var staffActs = { withdraw: 1, cxreq: 1, uncxreq: 1 }, mgrActs = { approve: 1, reject: 1, cancel: 1, keep: 1 };
+  if (staffActs[act]) { S = staffAuth_(d, req.sid, req.spin); if (S.error) return { ok: false, error: S.error, message: S.message }; }
+  else if (mgrActs[act]) { a = auth_(req.pin); if (a.error) return { ok: false, error: a.error }; if (a.role !== 'admin' && a.role !== 'leader') return { ok: false, error: 'forbidden' }; }
+  else return { ok: false, error: 'bad_request' };
+  var L = readLeave_(), r = L.items.filter(function (x) { return x.id === req.id; })[0];
+  if (!r) return { ok: false, error: 'not_found', message: '신청을 찾을 수 없어요. 목록을 새로 불러오세요.' };
+  var stale = { ok: false, error: 'stale', message: '그 사이에 처리 상태가 바뀌었어요. 목록을 새로 불러오세요.' };
+  var out = { sched: {}, teams: {} }, by, kept = 0, pdf = false;
+  if (S) {
+    if (r.sid !== S.p.id) return { ok: false, error: 'forbidden' };
+    by = S.p.name;
+    if (act === 'withdraw') { if (r.st !== 'w1' && r.st !== 'w2') return stale; r.st = 'drop'; r.done = { by: by, at: Date.now(), why: why }; lvLog_(r, by, '신청 철회'); }
+    else if (act === 'cxreq') { if (r.st !== 'ok' || r.cxq) return stale; r.cxq = { at: Date.now(), why: why }; lvLog_(r, by, '취소 요청' + (why ? ': ' + why : '')); }
+    else { if (r.st !== 'ok' || !r.cxq) return stale; delete r.cxq; lvLog_(r, by, '취소 요청 거둠'); }
+  } else {
+    var tidOf = sidTeams_(d), tid = tidOf[r.sid] || r.teamId;
+    if (a.role === 'leader' && tid !== a.teamId && r.teamId !== a.teamId) return { ok: false, error: 'forbidden' };
+    if (isSelf_(a, r)) return { ok: false, error: 'forbidden', message: '본인 휴가는 관리자가 처리해요.' };
+    by = a.role === 'admin' ? '관리자' : (a.name || '팀장');
+    var now = Date.now();
+    if (act === 'approve') {
+      if (a.role === 'leader') { if (r.st !== 'w1') return stale; r.st = 'w2'; r.s1 = { by: by, at: now }; lvLog_(r, by, '팀장 승인'); }
+      else {
+        if (r.st !== 'w1' && r.st !== 'w2') return stale;
+        lvApply_(d, r, by + ' (휴가 승인)', out);
+        r.st = 'ok'; r.s2 = { by: by, at: now }; lvLog_(r, by, (r.s1 ? '' : '팀장 단계 없이 ') + '최종 승인 · 근무표에 반영');
+        writeData_(d); pdf = true;
+      }
+    } else if (act === 'reject') {
+      if (r.st !== 'w1' && !(r.st === 'w2' && a.role === 'admin')) return stale;
+      r.st = 'no'; r.done = { by: by, at: now, why: why }; lvLog_(r, by, '반려' + (why ? ': ' + why : '')); pdf = true;
+    } else if (act === 'cancel') {
+      if (r.st !== 'ok') return stale;
+      kept = lvRevert_(d, r, by + ' (휴가 취소)', out);
+      r.st = 'cx'; r.done = { by: by, at: now, why: why || (r.cxq && r.cxq.why) || '' };
+      lvLog_(r, by, (r.cxq ? '취소 요청 수락 · ' : '') + '취소 · 근무표에서 뺌' + (kept ? ' (직접 고친 ' + kept + '칸은 그대로 둠)' : '') + (why ? ': ' + why : ''));
+      delete r.cxq;
+      writeData_(d); pdf = true;
+    } else {
+      if (r.st !== 'ok' || !r.cxq) return stale;
+      delete r.cxq; lvLog_(r, by, '취소 요청 거절' + (why ? ': ' + why : ''));
+    }
+  }
+  if (pdf) lvPdf_(r, d.config.clinic);
+  writeLeave_(L, d);
+  return { ok: true, item: lvPublic_(r), sched: out.sched, teams: out.teams, kept: kept };
+}
+
+/** A4 신청서 HTML (인쇄용). 관리자·팀장(자기 팀)·본인만 */
+function leaveDoc_(req) {
+  var d = readData_(), L = readLeave_(), r = L.items.filter(function (x) { return x.id === req.id; })[0];
+  if (!r) return { ok: false, error: 'not_found', message: '신청을 찾을 수 없어요.' };
+  if (req.pin) {
+    var a = auth_(req.pin);
+    if (a.error) return { ok: false, error: a.error };
+    var tid = sidTeams_(d)[r.sid] || r.teamId;
+    if (!(a.role === 'admin' || (a.role === 'leader' && (tid === a.teamId || r.teamId === a.teamId)))) return { ok: false, error: 'forbidden' };
+  } else {
+    var S = staffAuth_(d, req.sid, req.spin);
+    if (S.error) return { ok: false, error: S.error, message: S.message };
+    if (S.p.id !== r.sid) return { ok: false, error: 'forbidden' };
+  }
+  return { ok: true, html: lvDocHtml_(r, d.config.clinic, false), name: lvFileName_(r) };
+}
+/** 관리자: PDF를 다시 저장 (저장이 실패했을 때) */
+function leavePdf_(req) {
+  var a = requireAdmin_(req.pin);
+  if (a.error) return { ok: false, error: a.error };
+  var d = readData_(), L = readLeave_(), r = L.items.filter(function (x) { return x.id === req.id; })[0];
+  if (!r) return { ok: false, error: 'not_found', message: '신청을 찾을 수 없어요.' };
+  lvPdf_(r, d.config.clinic);
+  writeLeave_(L, d);
+  return { ok: !r.pdfErr, error: r.pdfErr ? 'server' : undefined, message: r.pdfErr || '', item: lvPublic_(r) };
+}
+
+/* ----- A4 휴가 신청서 ----- */
+function hesc_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+var DOWK_ = ['일', '월', '화', '수', '목', '금', '토'];
+function lvDate_(iso, withYear) {
+  var p = iso.split('-').map(Number), dw = DOWK_[new Date(p[0], p[1] - 1, p[2]).getDay()];
+  return (withYear ? p[0] + '년 ' : '') + p[1] + '월 ' + p[2] + '일(' + dw + ')';
+}
+function lvTs_(ts) { return Utilities.formatDate(new Date(ts), 'Asia/Seoul', 'yyyy.MM.dd HH:mm'); }
+function lvTsShort_(ts) { return Utilities.formatDate(new Date(ts), 'Asia/Seoul', 'M.d HH:mm'); }
+function lvNum_(n) { return (Math.round(n * 100) / 100).toString(); }
+function lvFileName_(r) {
+  var amt = r.kind === 'M' ? r.amount + '일' : r.kind === 'V' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code];
+  return r.from + ' ' + r.name + '(' + r.teamName + ') ' + r.label + ' ' + amt + ' [' + (LV_ST[r.st] || r.st) + '] ' + r.no;
+}
+function lvDocHtml_(r, clinic, forPdf) {
+  var st = r.st, stamp = st === 'ok' ? '승인' : st === 'no' ? '반려' : st === 'cx' ? '취소' : st === 'drop' ? '철회' : '결재 중';
+  var stampColor = st === 'ok' ? '#1F6B4F' : st === 'w1' || st === 'w2' ? '#6B6B6B' : '#B3261E';
+  var period = r.kind === 'M' || r.from !== r.to ? lvDate_(r.from, true) + ' ~ ' + lvDate_(r.to, true) : lvDate_(r.from, true);
+  var amount = r.kind === 'M' ? r.amount + '일 (달력 기준, 연차에서 빠지지 않아요)' : r.kind === 'V' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code] + ' (' + lvNum_(r.amount) + '일)';
+  var dayList = r.kind === 'V' && r.days.length > 1 ? r.days.map(function (x) { return lvDate_(x.iso); }).join(', ') : '';
+  var remain = r.kind !== 'M' && r.remain !== null && r.remain !== undefined ? '신청 전 ' + lvNum_(r.remain) + '일 → 사용 후 ' + lvNum_(r.remain - r.amount) + '일' : '';
+  var cellStyle = 'border:1px solid #333;padding:7px 10px;font-size:11pt;';
+  var th = 'border:1px solid #333;padding:7px 10px;font-size:11pt;background:#F1F1EE;font-weight:bold;text-align:center;width:22%;';
+  function row(k, v) { return '<tr><td style="' + th + '">' + k + '</td><td style="' + cellStyle + '">' + v + '</td></tr>'; }
+  function sign(title, who, when, mark) {
+    return '<td style="border:1px solid #333;text-align:center;width:25%;padding:0;vertical-align:top">' +
+      '<div style="border-bottom:1px solid #333;padding:4px 0;font-size:10pt;background:#F1F1EE">' + title + '</div>' +
+      '<div style="height:62px;padding:6px 4px;font-size:10pt;line-height:1.5">' + (mark ? '<b style="color:' + (mark === '반려' ? '#B3261E' : '#1F6B4F') + '">' + mark + '</b><br>' : '') + hesc_(who || '') + '<br><span style="color:#555;font-size:9pt">' + (when ? lvTsShort_(when) : '') + '</span></div></td>';
+  }
+  var s1 = r.s1 ? sign('팀장', r.s1.by, r.s1.at, '승인') : (st === 'no' && r.done && r.done.by !== '관리자' ? sign('팀장', r.done.by, r.done.at, '반려') : sign('팀장', r.s2 ? '(관리자 바로 승인)' : '', 0, ''));
+  var s2 = r.s2 ? sign('관리자', r.s2.by, r.s2.at, '승인') : (st === 'no' && r.done && r.done.by === '관리자' ? sign('관리자', r.done.by, r.done.at, '반려') : sign('관리자', '', 0, ''));
+  var h = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' + hesc_(lvFileName_(r)) + '</title><style>' +
+    '@page{size:A4;margin:16mm 15mm}' +
+    'body{font-family:"Noto Sans KR","Nanum Gothic","Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#111;margin:0;font-size:11pt;line-height:1.45}' +
+    'table{border-collapse:collapse;width:100%}' +
+    (forPdf ? '' : '@media screen{body{max-width:180mm;margin:12mm auto}}') +
+    '</style></head><body>';
+  h += '<table style="width:100%;margin-bottom:6mm"><tr>' +
+    '<td style="vertical-align:bottom;width:48%;padding:0"><div style="font-size:24pt;font-weight:bold;letter-spacing:6pt">휴가 신청서</div>' +
+    '<div style="font-size:10pt;color:#444;margin-top:4px">문서번호 ' + hesc_(r.no) + ' · ' + hesc_(clinic || '') + '</div></td>' +
+    '<td style="padding:0;vertical-align:top"><table style="width:100%"><tr>' +
+    sign('신청자', r.name, r.at, '신청') + s1 + s2 +
+    '<td style="border:1px solid ' + stampColor + ';text-align:center;width:25%;color:' + stampColor + ';font-size:16pt;font-weight:bold">' + stamp + '</td>' +
+    '</tr></table></td></tr></table>';
+  h += '<table>' + row('소속', hesc_(r.teamName)) + row('성명', hesc_(r.name)) + row('휴가 종류', hesc_(r.kind === 'M' ? '출산전후휴가' : r.kind === 'V' ? '연차 (종일)' : LV_CODE_NAME[r.days[0].code])) +
+    row('기간', period) + row('사용 일수', amount) + (dayList ? row('쉬는 날', dayList) : '') + (remain ? row('남은 연차', remain + ' <span style="color:#666;font-size:9pt">(신청할 때 근무표 기준)</span>') : '') +
+    row('사유', r.reason ? hesc_(r.reason) : '<span style="color:#888">(적지 않음)</span>') + row('신청 일시', lvTs_(r.at)) +
+    row('처리 상태', '<b>' + (LV_ST[st] || st) + '</b>' + (r.done && r.done.why ? ' · ' + hesc_(r.done.why) : '') + (r.cxq ? ' · 직원이 취소를 요청함' : '')) + '</table>';
+  h += '<p style="margin:7mm 0 2mm">위와 같이 휴가를 신청합니다.</p>' +
+    '<p style="text-align:right;margin:0 0 7mm">' + lvTs_(r.at).slice(0, 10).replace(/\./g, '. ') + '.<br>신청자 <b>' + hesc_(r.name) + '</b> (근무표 프로그램에서 직원 PIN으로 전자 신청)</p>';
+  h += '<div style="font-weight:bold;margin:0 0 2mm">처리 기록</div><table><tr><td style="' + th + 'width:28%">일시</td><td style="' + th + 'width:20%">처리한 사람</td><td style="' + th + 'width:52%">내용</td></tr>' +
+    (r.log || []).map(function (e) { return '<tr><td style="' + cellStyle + 'font-size:10pt">' + lvTs_(e.at) + '</td><td style="' + cellStyle + 'font-size:10pt">' + hesc_(e.by) + '</td><td style="' + cellStyle + 'font-size:10pt">' + hesc_(e.t) + '</td></tr>'; }).join('') + '</table>';
+  h += '<p style="margin-top:8mm;font-size:9pt;color:#555;border-top:1px solid #999;padding-top:2mm">' + hesc_(clinic || '') + ' · 근로기준법 제42조에 따라 3년 이상 보관 · 저장 ' + lvTs_(Date.now()) + '</p>';
+  return h + '</body></html>';
+}
+function lvFolder_(year) {
+  var root = DriveApp.getFolderById(LEAVE_FOLDER_ID), name = year + '년', it = root.getFoldersByName(name);
+  return it.hasNext() ? it.next() : root.createFolder(name);
+}
+/** PDF로 저장 (한 신청에 파일 하나: 상태가 바뀌면 새 파일로 바꾸고 예전 파일은 휴지통으로) */
+function lvPdf_(r, clinic) {
+  try {
+    var name = lvFileName_(r).replace(/[\\\/:*?"<>|]/g, '_');
+    var blob = Utilities.newBlob(lvDocHtml_(r, clinic, true), 'text/html', name + '.html').getAs('application/pdf').setName(name + '.pdf');
+    var f = lvFolder_(r.from.slice(0, 4)).createFile(blob);
+    if (r.file && r.file.id) { try { DriveApp.getFileById(r.file.id).setTrashed(true); } catch (e2) { /* 이미 지웠으면 괜찮아요 */ } }
+    r.file = { id: f.getId(), url: f.getUrl(), at: Date.now() };
+    delete r.pdfErr;
+  } catch (err) {
+    r.pdfErr = String(err && err.message || err).slice(0, 200);
+  }
+}
+/** 설치 확인용: 편집기에서 이 함수를 실행하면 폴더에 '[견본] 휴가 신청서' PDF가 하나 생겨요 (확인 뒤 지워도 돼요) */
+function testLeavePdf() {
+  var now = Date.now(), r = { id: 'TEST', no: '견본', sid: 'x', name: '홍길동', teamId: 't1', teamName: '외래팀', kind: 'V', label: '연차',
+    from: '2026-12-03', to: '2026-12-04', days: [{ iso: '2026-12-03', code: 'V' }, { iso: '2026-12-04', code: 'V' }], amount: 2, remain: 10, reason: '견본 (지워도 돼요)',
+    at: now, st: 'ok', s1: { by: '팀장', at: now }, s2: { by: '관리자', at: now }, log: [{ at: now, by: '홍길동', t: '신청' }, { at: now, by: '팀장', t: '팀장 승인' }, { at: now, by: '관리자', t: '최종 승인 · 근무표에 반영' }] };
+  var d = readData_();
+  lvPdf_(r, d.config.clinic);
+  Logger.log(r.pdfErr ? '실패: ' + r.pdfErr : '저장됨: ' + r.file.url);
+  return r.file ? r.file.url : r.pdfErr;
 }
