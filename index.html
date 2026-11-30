@@ -835,6 +835,10 @@ input[type=date]{height:34px;border:1px solid var(--line);border-radius:8px;back
 .vpin{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px;min-height:30px}
 .vpin small{color:var(--muted);padding-right:6px}
 @media (max-width:640px){.vac-id .pin{width:120px}.vday{min-width:58px}.vit-top{flex-wrap:wrap}.vsteps{flex-direction:column}.vsteps li+li{margin-left:0}.vsteps li+li::after{display:none}}
+
+/* 내보내기: 바로 인쇄 / 파일로 받기 */
+.exp-files{margin-top:12px;align-items:center}
+.exp-lab{font-size:12.5px;font-weight:600;color:var(--ink-2);margin-right:2px}
 </style>
 <div id="app"></div>
 <script src="config.js"></script>
@@ -1418,8 +1422,9 @@ function howDetails(){return '<details class="how"><summary>자동 생성과 인
   '<li>‘함께 쉬지 않기’로 묶은 직원들은 휴무가 같은 날 겹치지 않게 해요. 직접 칠한 연차 때문에 겹치면 표 아래 ‘휴무 겹침’에 표시해요.</li>'+
   '<li>희망휴무·토요일·야간을 얼마나 중요하게 볼지, 주 최대 근무시간과 연속 근무 일수는 관리자가 ‘생성 조건’에서 정해요.</li>'+
   '<li>토요일(반일)과 야간 근무는 같은 팀 안에서 횟수가 고르게 돌아가도록 나눠요. 수백 가지 안 중 가장 좋은 안을 보여줘요.</li></ol></details>'}
-function exportPanel(){var h='<section class="panel"><h2>내보내기</h2><p>지금 보고 있는 팀('+(ui.team==='all'?'전체':esc((teamById(ui.team)||{}).name||''))+') 기준으로 만들어져요. 인쇄용 파일을 브라우저로 열면 바로 인쇄 창이 떠요.</p><div class="row">'+
-  '<button class="btn" data-act="printCal">인쇄용 달력(A4 가로)</button><button class="btn" data-act="print">인쇄용 표(A4 가로)</button><button class="btn" data-act="csv">엑셀용 파일(CSV)</button>';
+function exportPanel(){var h='<section class="panel"><h2>내보내기</h2><p>지금 보고 있는 팀('+(ui.team==='all'?'전체':esc((teamById(ui.team)||{}).name||''))+')·달 기준이에요. <b>인쇄</b>를 누르면 파일 없이 바로 프린터 창이 떠요(A4 가로).</p>'+
+  '<div class="row exp-print"><button class="btn primary" data-act="printNowCal">달력 인쇄</button><button class="btn primary" data-act="printNowTable">표 인쇄</button></div>'+
+  '<div class="row exp-files"><span class="exp-lab">파일로 받기</span><button class="btn" data-act="printCal">인쇄용 달력(A4 가로)</button><button class="btn" data-act="print">인쇄용 표(A4 가로)</button><button class="btn" data-act="csv">엑셀용 파일(CSV)</button>';
   if(MODE!=='server'&&isAdmin())h+='<button class="btn" data-act="backup">전체 백업 파일</button><label class="btn" for="importFile">백업 불러오기</label><input type="file" id="importFile" class="vh" accept=".json,application/json">';
   if(MODE==='server'&&isAdmin())h+='<button class="btn" data-act="backup">전체 백업 파일</button>';
   h+='</div>';
@@ -2930,6 +2935,8 @@ app.addEventListener('click',function(e){
   case 'csv':offerFile(fileBase()+'.csv','\uFEFF'+toCSV(ui.ym));break;
   case 'print':offerFile(fileBase()+' 인쇄용 표.html',printDoc(ui.ym));break;
   case 'printCal':offerFile(fileBase()+' 달력.html',printCal(ui.ym));break;
+  case 'printNowCal':printNow(printCal(ui.ym),fileBase()+' 달력.html');break;
+  case 'printNowTable':printNow(printDoc(ui.ym),fileBase()+' 인쇄용 표.html');break;
   case 'backup':offerFile('근무표 백업 '+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S,null,1));break;
   case 'importOk':S=upgrade(ui.importData);ui.importData=null;ui.dirty.config=true;S.teams.forEach(function(tm){ui.dirty.teams[tm.id]=1});touched();render();toast('백업을 불러왔어요.'+keepNote());break;
   case 'importCancel':ui.importData=null;render();break;
@@ -3205,6 +3212,15 @@ function fileBase(){return S.clinic+' '+(ui.team==='all'?'':((teamById(ui.team)|
 function offerFile(name,data){dlP.then(function(d){
   if(d)return d.save({filename:name,data:data}).then(function(r){if(r&&r.status==='saved')toast('파일을 받았어요.')},function(e){var c=e&&e.code;if(c==='declined')return;toast(c==='rate_limited'?'이미 저장 창이 열려 있어요.':'여기서는 파일을 받을 수 없어요.')});
   try{var blob=new Blob([data],{type:'application/octet-stream'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(url);a.remove()},1500)}catch(e){toast('파일을 만들지 못했어요.')}})}
+/* 바로 인쇄: 인쇄용 문서를 화면에 보이지 않는 틀(iframe)에 넣고 그 자리에서 프린터 창을 열어요. 파일은 받지 않아요 */
+function printNow(html,name){var doc=html.replace(/<script>window\.addEventListener\("load"[\s\S]*?<\/script>/,''),old=document.getElementById('printFrame');if(old)old.remove();
+  var f=document.createElement('iframe'),done=false;f.id='printFrame';f.title='인쇄용 문서';f.setAttribute('aria-hidden','true');f.tabIndex=-1;
+  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  var fallback=function(){toast('이 화면에서는 바로 인쇄할 수 없어서 인쇄용 파일로 받아요. 파일을 열면 인쇄 창이 떠요.');offerFile(name,html)};
+  f.onload=function(){var w;try{w=f.contentWindow}catch(e){fallback();return}if(!w){fallback();return}
+    var go=function(){if(done)return;done=true;try{w.focus();w.print()}catch(e){fallback()}};
+    var t=setTimeout(go,2500);try{var fr=w.document.fonts&&w.document.fonts.ready;if(fr)fr.then(function(){clearTimeout(t);setTimeout(go,150)});else{clearTimeout(t);setTimeout(go,300)}}catch(e){}};
+  try{f.srcdoc=doc;document.body.appendChild(f);toast('프린터 창을 여는 중이에요. 용지는 A4 가로로 맞춰 두세요.')}catch(e){fallback()}}
 function csvCell(v){v=String(v==null?'':v);return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
 function toCSV(ym){var dates=monthDates(ym),teams=visibleTeams().filter(function(t){return t.staff.length}),st=stats(ym,teams),rows=[];
   rows.push([S.clinic+' '+ymLabel(ym)+' 근무표']);
