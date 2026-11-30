@@ -839,6 +839,15 @@ input[type=date]{height:34px;border:1px solid var(--line);border-radius:8px;back
 /* 내보내기: 바로 인쇄 / 파일로 받기 */
 .exp-files{margin-top:12px;align-items:center}
 .exp-lab{font-size:12.5px;font-weight:600;color:var(--ink-2);margin-right:2px}
+
+/* 직원 삭제 (퇴사) */
+.sdel{margin-top:10px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);max-width:900px}
+.sdel-list{display:flex;flex-wrap:wrap;gap:6px}
+.sdel-p{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:13.5px;cursor:pointer}
+.sdel-p:hover{border-color:var(--danger);color:var(--danger)}
+.sdel-p.on{border-color:var(--danger);background:var(--danger-soft);color:var(--danger);font-weight:600}
+.sdel-p:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sdel-ok{margin-top:10px}.sdel-ok ul{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6}
 </style>
 <div id="app"></div>
 <script src="config.js"></script>
@@ -2650,6 +2659,19 @@ function grpRuleCtl(g,n){if(n<=2)return '같은 날 한 명만 쉴 수 있어요
 function grpById(id){var o=grpOwner(id);return o?o.g:null}
 function typeUse(code){var n=0;Object.keys(S.sched).forEach(function(ym){Object.keys(S.sched[ym]).forEach(function(tid){var c=S.sched[ym][tid].cells;Object.keys(c).forEach(function(sid){Object.keys(c[sid]).forEach(function(iso){if(c[sid][iso]===code)n++})})})});return n}
 
+/* ----- 직원 삭제 (퇴사): 이름을 고르고 → 무엇이 바뀌는지 확인한 뒤 → 삭제 ----- */
+function sdelBox(t){var pick=ui.sdelPick?t.staff.filter(function(p){return p.id===ui.sdelPick})[0]:null;
+  var h='<div class="sdel" role="region" aria-label="'+esc(t.name)+' 직원 삭제"><p class="fine" style="margin:0 0 8px">퇴사한 직원의 이름을 누르세요. 무엇이 바뀌는지 확인한 뒤 삭제해요.</p><div class="sdel-list">'+
+    t.staff.map(function(p){var on=!!pick&&pick.id===p.id;return '<button type="button" class="sdel-p'+(on?' on':'')+'" data-act="sdelPick" data-k="'+p.id+'" aria-pressed="'+on+'">'+esc(p.name||'이름 없음')+'</button>'}).join('')+'</div>';
+  if(pick){var nm=esc(pick.name||'이름 없음'),wait=MODE==='server'&&ui.vlist?ui.vlist.items.filter(function(r){return r.sid===pick.id&&(r.st==='w1'||r.st==='w2'||(r.st==='ok'&&r.cxq))}).length:0;
+    h+='<div class="note warn sdel-ok" role="alert"><div class="grow"><b>'+nm+'</b> 님을 '+esc(t.name)+' 명단에서 삭제할까요?<ul>'+
+      '<li>앞으로의 근무표·자동 생성·근무 배치·휴가 신청 이름 목록에서 빠져요.</li>'+
+      '<li>지난달 근무표·연차·근태 화면에서도 보이지 않아요. 퇴사한 달 근무표를 마무리하고, 남겨 둘 근무표는 <b>내보내기 → 인쇄</b>로 출력한 뒤 삭제하세요.</li>'+
+      (wait?'<li><b>결재 중인 휴가 신청이 '+wait+'건</b> 있어요. 삭제하면 승인할 수 없으니 먼저 처리하세요.</li>':'')+
+      (MODE==='server'?'<li>휴가 신청 기록과 드라이브에 저장된 신청서 PDF는 그대로 남아요.</li><li>잘못 지웠으면 위쪽 <b>되돌리기</b>에서 삭제하기 전으로 되돌릴 수 있어요.</li>':'<li>삭제하면 되돌릴 수 없어요.</li>')+
+      '</ul></div><button class="btn small danger" data-act="staffDel" data-k="'+pick.id+'">'+nm+' 삭제하기</button><button class="btn small" data-act="sdelPick" data-k="">취소</button></div>'}
+  return h+'<div class="row" style="margin-top:10px"><button class="btn small" data-act="sdelClose">닫기</button></div></div>'}
+
 /* ----- teams tab ----- */
 function leaderNames(t){if(MODE==='server'&&ui.pins&&ui.pins.leaders)return ui.pins.leaders.filter(function(l){return l.teamId===t.id}).map(function(l){return l.name}).join(', ');return t.leader||''}
 function teamsTab(){var h='',admin=isAdmin(),srv=MODE==='server';
@@ -2751,7 +2773,8 @@ function teamPanel(t,admin){var tid=t.id,n=t.need,h='<section class="panel"><h2>
   h+='</tbody></table></div>';
   if(!t.staff.length)h+='<p class="muted" style="margin:10px 0 0">아직 직원이 없어요.</p>';
   else h+='<p class="fine"><b>달마다 다른 요일</b>: 요일 위의 <b>달별 설정</b>에서 달을 고르고 요일을 누르면 그 달만 바뀌어요. 따로 정하지 않은 달은 <b>매달 (기본)</b>을 따라요. <b>꼭</b>: 그 요일엔 자동 생성이 휴무를 넣지 않아요(직접 넣은 휴무·연차는 그대로예요). <b>야간 필수</b>: 야간 진료가 있는 날마다 ‘필수’ 직원 중 최소 1명은 야간에 들어가요. 못 맞추면 위쪽에 ‘야간 필수 직원 없음’이 떠요.</p>';
-  h+='<div class="row" style="margin-top:12px"><button class="btn primary" data-act="addStaff" data-k="'+tid+'">+ 직원 추가</button><button class="btn" data-act="goRoster" data-k="'+tid+'">이 팀 근무표 보기</button></div>';
+  h+='<div class="row" style="margin-top:12px"><button class="btn primary" data-act="addStaff" data-k="'+tid+'">+ 직원 추가</button>'+(t.staff.length?'<button class="btn" data-act="sdelOpen" data-k="'+tid+'" aria-expanded="'+(ui.sdel===tid)+'">− 직원 삭제</button>':'')+'<button class="btn" data-act="goRoster" data-k="'+tid+'">이 팀 근무표 보기</button></div>';
+  if(ui.sdel===tid&&t.staff.length)h+=sdelBox(t);
   h+='<div class="grpbox"><h3>같은 날 함께 쉬면 안 되는 직원</h3><p class="fine" style="margin:2px 0 10px">묶어 두면 자동 생성이 이 사람들의 휴무를 겹치지 않게 짜고, 달력에서 손으로 넣을 때도 한 번 더 물어봐요. 휴무·연차·반차·외근을 모두 쉬는 것으로 봐요.</p>'+grpCards(t.groups||[],[t],canTeam(t.id),t.id);
   var xg=S.groups.map(function(g){var m=g.members.map(staffLoc).filter(Boolean);return m.some(function(L){return L.team.id===t.id})&&m.length>1?esc(m.map(function(L){return L.p.name+'('+L.team.name+')'}).join('·')):''}).filter(Boolean);
   if(xg.length)h+='<p class="fine">관리자가 정한 묶음: '+xg.join(', ')+(isAdmin()?' · ‘생성 조건’에서 고쳐요.':' · 관리자만 고칠 수 있어요.')+'</p>';
@@ -2963,7 +2986,10 @@ app.addEventListener('click',function(e){
   case 'teamDel':S.teams=S.teams.filter(function(x){return x.id!==k});Object.keys(S.sched).forEach(function(ym){delete S.sched[ym][k]});delete ui.dirty.teams[k];Object.keys(ui.dirty.rosters).forEach(function(key){if(key.split('|')[1]===k)delete ui.dirty.rosters[key]});if(ui.team===k)ui.team='all';if(ui.preview===k)ui.preview='admin';ui.confirm=null;dConfig();render();break;
   case 'addStaff':(function(){var tm=teamById(k);if(!tm||!canTeam(k))return;var id=uid('s');tm.staff.push({id:id,name:'',weekDays:5,avail:[1,2,3,4,5,6].filter(function(dw){return S.hours[dw].type!=='closed'}),night:false});dTeam(k);render();var el=document.getElementById('st-'+id+'-name');if(el)el.focus()})();break;
   case 'staffAsk':ui.confirm='staff:'+k;render();break;
-  case 'staffDel':(function(){var L=staffLoc(k);if(!L||!canTeam(L.team.id))return;L.team.staff=L.team.staff.filter(function(p){return p.id!==k});(L.team.groups||[]).forEach(function(g){var i=g.members.indexOf(k);if(i>=0)g.members.splice(i,1)});dTeam(L.team.id);if(isAdmin()){var ch=false;S.groups.forEach(function(g){var i=g.members.indexOf(k);if(i>=0){g.members.splice(i,1);ch=true}});if(ch)dConfig()}ui.confirm=null;render()})();break;
+  case 'sdelOpen':ui.sdel=ui.sdel===k?null:k;ui.sdelPick=null;render();break;
+  case 'sdelPick':ui.sdelPick=k||null;render();(function(){var b=app.querySelector(k?'.sdel-ok .danger':'.sdel-p');if(b)b.focus()})();break;
+  case 'sdelClose':ui.sdel=null;ui.sdelPick=null;render();break;
+  case 'staffDel':(function(){var L=staffLoc(k);if(!L||!canTeam(L.team.id))return;var gone=L.p.name||'이름 없는 직원';L.team.staff=L.team.staff.filter(function(p){return p.id!==k});(L.team.groups||[]).forEach(function(g){var i=g.members.indexOf(k);if(i>=0)g.members.splice(i,1)});dTeam(L.team.id);if(isAdmin()){var ch=false;S.groups.forEach(function(g){var i=g.members.indexOf(k);if(i>=0){g.members.splice(i,1);ch=true}});if(ch)dConfig()}ui.confirm=null;ui.sdelPick=null;if(!L.team.staff.length)ui.sdel=null;['absEdit','perEdit','dtEdit'].forEach(function(f){if(ui[f]===k)ui[f]=null});if(ui.vwho===k)ui.vwho='';if(ui.vme&&ui.vme.sid===k){ui.vme=null;ui.vmine=null}render();toast(gone+(gone==='이름 없는 직원'?'을':' 님을')+' 삭제했어요.'+(MODE==='server'?' 잘못 지웠으면 ‘되돌리기’에서 되돌릴 수 있어요.':''))})();break;
   case 'avail':case 'must':(function(){var L=staffLoc(k);if(!L||!canTeam(L.team.id))return;var p=L.p,dw=+t.dataset.dw,sm=t.dataset.sc&&t.dataset.sc!=='def'?t.dataset.sc:null,mo=sm?moOf(p,sm):null,a=(mo?mo.a:p.avail).slice(),m=(mo?mo.m:(p.must||[])).slice(),msg='';
     if(act==='avail'){var i=a.indexOf(dw);if(i>=0)a.splice(i,1);else a.push(dw)}else{var j=m.indexOf(dw);if(j>=0)m.splice(j,1);else{m.push(dw);if(a.indexOf(dw)<0)a.push(dw)}}
     m=cleanMust(m,a);
