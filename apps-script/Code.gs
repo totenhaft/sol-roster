@@ -204,7 +204,7 @@ function pinsInfo_(d) {
 }
 
 /* ---------- actions ---------- */
-var VERSION = 28;
+var VERSION = 29;
 function statusOf_(d, p) {
   return {
     ok: true, version: VERSION, hasAdmin: !!p.ADMIN_PIN, viewPin: !!p.VIEW_PIN, clinic: d.config.clinic,
@@ -939,15 +939,18 @@ function restore_(req) {
   return { ok: true, label: it.label, noLeader: noLeader };
 }
 
-/* ---------- 9. 휴가 신청 (연차·반차·반반차·출산전후휴가) ----------
+/* ---------- 9. 휴가 신청 (연차·반차·반반차·출산전후휴가·기타) ----------
  * 직원이 이름과 '직원 PIN'으로 신청 → 팀장 승인 → 관리자 최종 승인 → 근무표에 자동 반영.
+ * '기타'(예비군·산전검진·외부 교육·경조사 등)는 내용을 직접 적고, '연차 소진'을 고르면 연차(V·오전/오후 반차)로,
+ * 아니면 연차를 쓰지 않는 '기타 휴가'(EX·EA·EP)로 근무표에 들어가요. 적은 내용은 그 칸의 메모로 남아요.
  * 승인 전에는 직원이 바로 철회하고, 승인 뒤에는 '취소 요청'을 하면 팀장·관리자가 취소해요(근무표에서도 빠져요).
  * 신청 기록은 '솔안과_휴가신청.json' 파일에 따로 쌓고 지우지 않아요 (근로기준법 제42조: 휴가 서류 3년 보존).
  * 승인·반려·취소가 끝나면 A4 휴가 신청서(PDF)를 아래 폴더 안 연도별 폴더에 저장해요. */
 var LEAVE_FILE_NAME = '솔안과_휴가신청.json';
 var LEAVE_FOLDER_ID = '1t30PFxfoLV706mTRANgG9iFVYFYUUxGo';   // 구글 드라이브 '3. 연차 신청서' 폴더
-var LV_LABEL = { V: '연차', H: '반차', Q: '반반차', M: '출산전후휴가' };
-var LV_CODE_NAME = { V: '연차(종일)', HA: '오전 반차', HP: '오후 반차', Q1: '오전 반반차(앞)', Q2: '오전 반반차(뒤)', Q3: '오후 반반차(앞)', Q4: '오후 반반차(뒤)' };
+var LV_LABEL = { V: '연차', H: '반차', Q: '반반차', M: '출산전후휴가', E: '기타' };
+var LV_CODE_NAME = { V: '연차(종일)', HA: '오전 반차', HP: '오후 반차', Q1: '오전 반반차(앞)', Q2: '오전 반반차(뒤)', Q3: '오후 반반차(앞)', Q4: '오후 반반차(뒤)', EX: '기타 휴가(종일)', EA: '기타 휴가(오전)', EP: '기타 휴가(오후)' };
+var LV_AMT = { V: 1, HA: 0.5, HP: 0.5, Q1: 0.25, Q2: 0.25, Q3: 0.25, Q4: 0.25, EX: 1, EA: 0.5, EP: 0.5 };
 var LV_ST = { w1: '팀장 승인 대기', w2: '관리자 승인 대기', ok: '승인', no: '반려', drop: '철회', cx: '취소' };
 var SPIN_FAILS = 5;            // 직원 PIN을 이만큼 틀리면 그 직원만 10분 잠겨요
 
@@ -1069,26 +1072,30 @@ function lvLog_(r, by, t) { (r.log || (r.log = [])).push({ at: Date.now(), by: b
 function leaveSubmit_(req) {
   var d = readData_(), S = staffAuth_(d, req.sid, req.spin);
   if (S.error) return { ok: false, error: S.error, message: S.message };
-  var x = req.item || {}, kind = pick_(x.kind, ['V', 'H', 'Q', 'M'], ''), from = String(x.from || ''), to = String(x.to || '');
+  var x = req.item || {}, kind = pick_(x.kind, ['V', 'H', 'Q', 'M', 'E'], ''), from = String(x.from || ''), to = String(x.to || '');
   if (!kind || !isoOk_(from)) return { ok: false, error: 'bad_request', message: '휴가 종류와 날짜를 확인하세요.' };
   var r = { id: 'LV' + Utilities.getUuid().replace(/-/g, '').slice(0, 10), sid: S.p.id, name: S.p.name, teamId: S.t.id, teamName: S.t.name,
     kind: kind, label: LV_LABEL[kind], reason: str_(x.reason, 100).trim(), at: Date.now(), log: [] };
+  if (kind === 'E') {
+    r.etc = str_(x.etc, 30).trim(); r.ded = !!x.ded;
+    if (!r.etc) return { ok: false, error: 'bad_request', message: '기타 휴가 내용을 적어 주세요 (예: 예비군 참석).' };
+  }
   if (kind === 'M') {
     if (!isoOk_(to) || to < from) return { ok: false, error: 'bad_request', message: '출산전후휴가 끝나는 날을 확인하세요.' };
     var n = dayDiff_(from, to) + 1;
     if (n > 150) return { ok: false, error: 'bad_request', message: '한 번에 150일까지 신청할 수 있어요.' };
     r.from = from; r.to = to; r.amount = n; r.days = [];
   } else {
-    var allow = kind === 'V' ? ['V'] : kind === 'H' ? ['HA', 'HP'] : ['Q1', 'Q2', 'Q3', 'Q4'], seen = {};
+    var allow = kind === 'V' ? ['V'] : kind === 'H' ? ['HA', 'HP'] : kind === 'E' ? (r.ded ? ['V', 'HA', 'HP'] : ['EX', 'EA', 'EP']) : ['Q1', 'Q2', 'Q3', 'Q4'], seen = {};
     var days = (Array.isArray(x.days) ? x.days : []).filter(function (e) {
       if (!e || !isoOk_(e.iso) || seen[e.iso] || allow.indexOf(e.code) < 0) return false;
       seen[e.iso] = 1; return true;
     }).map(function (e) { return { iso: e.iso, code: e.code }; }).sort(function (a, b) { return a.iso < b.iso ? -1 : 1; });
     if (!days.length) return { ok: false, error: 'bad_request', message: '쉴 날짜를 하나 이상 고르세요.' };
-    if (kind !== 'V' && days.length !== 1) return { ok: false, error: 'bad_request', message: '반차·반반차는 하루씩 신청하세요.' };
-    if (days.length > 31 || dayDiff_(days[0].iso, days[days.length - 1].iso) > 62) return { ok: false, error: 'bad_request', message: '연차는 한 번에 31일까지 신청할 수 있어요.' };
+    if ((kind === 'H' || kind === 'Q') && days.length !== 1) return { ok: false, error: 'bad_request', message: '반차·반반차는 하루씩 신청하세요.' };
+    if (days.length > 31 || dayDiff_(days[0].iso, days[days.length - 1].iso) > 62) return { ok: false, error: 'bad_request', message: '한 번에 31일까지 신청할 수 있어요.' };
     r.days = days; r.from = days[0].iso; r.to = days[days.length - 1].iso;
-    r.amount = kind === 'V' ? days.length : kind === 'H' ? 0.5 : 0.25;
+    r.amount = days.reduce(function (t, e) { return t + (LV_AMT[e.code] || 0); }, 0);
     var rm = Number(x.remain);
     r.remain = isFinite(rm) && x.remain !== null && x.remain !== '' ? Math.round(rm * 100) / 100 : null;
   }
@@ -1165,8 +1172,14 @@ function lvApply_(d, r, by, out) {
       var ro = m[tid] || (m[tid] = blankRoster_());
       ro.cells = ro.cells || {}; ro.locks = ro.locks || {};
       var cells = ro.cells[r.sid] || (ro.cells[r.sid] = {}), locks = ro.locks[r.sid] || (ro.locks[r.sid] = {});
-      var prev = cells[x.iso] || '', code = lvCell_(d, x.code, prev);
-      r.applied.push({ iso: x.iso, tid: tid, prev: prev, pl: locks[x.iso] ? 1 : 0, code: code });
+      var prev = cells[x.iso] || '', code = /^E[XAP]$/.test(x.code) ? x.code : lvCell_(d, x.code, prev);
+      var ap = { iso: x.iso, tid: tid, prev: prev, pl: locks[x.iso] ? 1 : 0, code: code };
+      if (r.kind === 'E' && r.etc) {   // 기타 휴가 내용은 그 칸의 메모로 남겨요 (원래 메모는 취소할 때 되돌려요)
+        ro.notes = ro.notes || {};
+        var nts = ro.notes[r.sid] || (ro.notes[r.sid] = {});
+        ap.pn = nts[x.iso] || ''; ap.note = r.etc.slice(0, 30); nts[x.iso] = ap.note;
+      }
+      r.applied.push(ap);
       cells[x.iso] = code; locks[x.iso] = 1;
     });
     Object.keys(seen).forEach(function (key) {
@@ -1201,6 +1214,10 @@ function lvRevert_(d, r, by, out) {
       var locks = (ro.locks || (ro.locks = {}))[r.sid] || {};
       if (x.pl) locks[x.iso] = 1; else delete locks[x.iso];
       if (Object.keys(locks).length) ro.locks[r.sid] = locks; else delete ro.locks[r.sid];
+      if (x.note !== undefined && ro.notes && ro.notes[r.sid] && ro.notes[r.sid][x.iso] === x.note) {
+        if (x.pn) ro.notes[r.sid][x.iso] = x.pn; else delete ro.notes[r.sid][x.iso];
+        if (!Object.keys(ro.notes[r.sid]).length) delete ro.notes[r.sid];
+      }
     });
     Object.keys(seen).forEach(function (key) {
       var p = key.split('|'), ro = d.sched[p[0]][p[1]];
@@ -1301,16 +1318,18 @@ function lvTs_(ts) { return Utilities.formatDate(new Date(ts), 'Asia/Seoul', 'yy
 function lvTsShort_(ts) { return Utilities.formatDate(new Date(ts), 'Asia/Seoul', 'M.d HH:mm'); }
 function lvNum_(n) { return (Math.round(n * 100) / 100).toString(); }
 function lvFileName_(r) {
-  var amt = r.kind === 'M' ? r.amount + '일' : r.kind === 'V' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code];
-  return r.from + ' ' + r.name + '(' + r.teamName + ') ' + r.label + ' ' + amt + ' [' + (LV_ST[r.st] || r.st) + '] ' + r.no;
+  var amt = r.kind === 'M' ? r.amount + '일' : r.kind === 'V' || r.kind === 'E' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code];
+  var label = r.kind === 'E' ? '기타(' + (r.etc || '') + ')' : r.label;
+  return r.from + ' ' + r.name + '(' + r.teamName + ') ' + label + ' ' + amt + ' [' + (LV_ST[r.st] || r.st) + '] ' + r.no;
 }
 function lvDocHtml_(r, clinic, forPdf) {
   var st = r.st, stamp = st === 'ok' ? '승인' : st === 'no' ? '반려' : st === 'cx' ? '취소' : st === 'drop' ? '철회' : '결재 중';
   var stampColor = st === 'ok' ? '#1F6B4F' : st === 'w1' || st === 'w2' ? '#6B6B6B' : '#B3261E';
   var period = r.kind === 'M' || r.from !== r.to ? lvDate_(r.from, true) + ' ~ ' + lvDate_(r.to, true) : lvDate_(r.from, true);
-  var amount = r.kind === 'M' ? r.amount + '일 (달력 기준, 연차에서 빠지지 않아요)' : r.kind === 'V' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code] + ' (' + lvNum_(r.amount) + '일)';
-  var dayList = r.kind === 'V' && r.days.length > 1 ? r.days.map(function (x) { return lvDate_(x.iso); }).join(', ') : '';
-  var remain = r.kind !== 'M' && r.remain !== null && r.remain !== undefined ? '신청 전 ' + lvNum_(r.remain) + '일 → 사용 후 ' + lvNum_(r.remain - r.amount) + '일' : '';
+  var unitE = r.kind === 'E' && r.days.length ? (/A$/.test(r.days[0].code) || r.days[0].code === 'HA' ? ' · 오전' : /P$/.test(r.days[0].code) || r.days[0].code === 'HP' ? ' · 오후' : '') : '';
+  var amount = r.kind === 'M' ? r.amount + '일 (달력 기준, 연차에서 빠지지 않아요)' : r.kind === 'E' ? lvNum_(r.amount) + '일' + unitE + (r.ded ? ' (연차에서 빠져요)' : ' (연차에서 빠지지 않아요)') : r.kind === 'V' ? lvNum_(r.amount) + '일' : LV_CODE_NAME[r.days[0].code] + ' (' + lvNum_(r.amount) + '일)';
+  var dayList = (r.kind === 'V' || r.kind === 'E') && r.days.length > 1 ? r.days.map(function (x) { return lvDate_(x.iso); }).join(', ') : '';
+  var remain = r.kind !== 'M' && !(r.kind === 'E' && !r.ded) && r.remain !== null && r.remain !== undefined ? '신청 전 ' + lvNum_(r.remain) + '일 → 사용 후 ' + lvNum_(r.remain - r.amount) + '일' : '';
   var cellStyle = 'border:1px solid #333;padding:7px 10px;font-size:11pt;';
   var th = 'border:1px solid #333;padding:7px 10px;font-size:11pt;background:#F1F1EE;font-weight:bold;text-align:center;width:22%;';
   function row(k, v) { return '<tr><td style="' + th + '">' + k + '</td><td style="' + cellStyle + '">' + v + '</td></tr>'; }
@@ -1334,7 +1353,7 @@ function lvDocHtml_(r, clinic, forPdf) {
     sign('신청자', r.name, r.at, '신청') + s1 + s2 +
     '<td style="border:1px solid ' + stampColor + ';text-align:center;width:25%;color:' + stampColor + ';font-size:16pt;font-weight:bold">' + stamp + '</td>' +
     '</tr></table></td></tr></table>';
-  h += '<table>' + row('소속', hesc_(r.teamName)) + row('성명', hesc_(r.name)) + row('휴가 종류', hesc_(r.kind === 'M' ? '출산전후휴가' : r.kind === 'V' ? '연차 (종일)' : LV_CODE_NAME[r.days[0].code])) +
+  h += '<table>' + row('소속', hesc_(r.teamName)) + row('성명', hesc_(r.name)) + row('휴가 종류', hesc_(r.kind === 'M' ? '출산전후휴가' : r.kind === 'E' ? '기타 — ' + (r.etc || '') + (r.ded ? ' (연차 소진)' : ' (연차 소진 안 함)') : r.kind === 'V' ? '연차 (종일)' : LV_CODE_NAME[r.days[0].code])) +
     row('기간', period) + row('사용 일수', amount) + (dayList ? row('쉬는 날', dayList) : '') + (remain ? row('남은 연차', remain + ' <span style="color:#666;font-size:9pt">(신청할 때 근무표 기준)</span>') : '') +
     row('사유', r.reason ? hesc_(r.reason) : '<span style="color:#888">(적지 않음)</span>') + row('신청 일시', lvTs_(r.at)) +
     row('처리 상태', '<b>' + (LV_ST[st] || st) + '</b>' + (r.done && r.done.why ? ' · ' + hesc_(r.done.why) : '') + (r.cxq ? ' · 직원이 취소를 요청함' : '')) + '</table>';
