@@ -860,6 +860,18 @@ input[type=date]{height:34px;border:1px solid var(--line);border-radius:8px;back
 .ottag.pay{background:var(--warn-soft);color:var(--warn)}
 .otfrom{display:block;font-size:11px}
 .att-tbl th.grp{text-align:center;font-size:12px;border-bottom:1px solid var(--line)}
+
+/* 전체 직원 연차 */
+.lvall-t td,.lvall-t th{vertical-align:top}
+.lvall-t .num{text-align:right;white-space:nowrap;padding-right:18px}
+.lvall-per{white-space:nowrap;font-size:12.5px;color:var(--ink-2)}
+.lvall-plan{display:block;font-size:11px}
+.lvall-days{min-width:280px;line-height:1.9}
+.lvchip{display:inline-block;margin:0 4px 2px 0;padding:0 8px;border-radius:999px;background:var(--leave-soft);color:var(--leave);font-size:12px;font-weight:600;white-space:nowrap;line-height:1.7}
+.lvchip.part{background:transparent;box-shadow:inset 0 0 0 1px var(--leave)}
+.lvchip.plan{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);font-weight:500}
+.lvchip.pre{background:var(--bg);color:var(--ink-2);font-weight:500}
+.lvall .tag{margin-left:6px}
 </style>
 <div id="app"></div>
 <script src="config.js"></script>
@@ -2218,11 +2230,42 @@ function vChange(t){var f=vForm();
 function vInput(t){if(t.dataset.vf==='reason'){vForm().reason=t.value;return true}return false}
 function lvTab(){var teams=S.teams.filter(function(t){return t.staff.length});
   if(!teams.length)return '<section class="panel empty">아직 직원이 없어요.</section>';
-  var pid=ui.lvWho!==undefined?ui.lvWho:(lsGet(KEYS.who)||''),L=pid?staffLoc(pid):null;
-  var h='<section class="panel tools lvtop"><div class="row"><label class="lvwho-l" for="lvWho">이름</label><select id="lvWho" data-lvwho="1"><option value="">이름을 고르세요</option>'+teams.map(function(t){return '<optgroup label="'+esc(t.name)+'">'+t.staff.map(function(p){return '<option value="'+p.id+'"'+(L&&L.p.id===p.id?' selected':'')+'>'+esc(p.name||'이름 없음')+'</option>'}).join('')+'</optgroup>'}).join('')+'</select></div>'+
-    '<p class="hint">자기 이름을 고르면 연차와 OT가 보여요. 고른 이름은 이 기기에서 기억해요. 맨 위 ‹ › 로 달을 바꾸면 그 달 말 기준으로 보여요. 숫자가 이상하면 팀장님께 말해 주세요.</p></section>';
+  var allT=lvAllTeams(),pid=ui.lvWho!==undefined?ui.lvWho:(lsGet(KEYS.who)||'');if(pid===LV_ALL&&!allT.length)pid='';var L=pid&&pid!==LV_ALL?staffLoc(pid):null;
+  var h='<section class="panel tools lvtop"><div class="row"><label class="lvwho-l" for="lvWho">이름</label><select id="lvWho" data-lvwho="1"><option value="">이름을 고르세요</option>'+(allT.length?'<option value="'+LV_ALL+'"'+(pid===LV_ALL?' selected':'')+'>'+(isAdmin()?'전체 직원':'우리 팀 전체')+'</option>':'')+teams.map(function(t){return '<optgroup label="'+esc(t.name)+'">'+t.staff.map(function(p){return '<option value="'+p.id+'"'+(L&&L.p.id===p.id?' selected':'')+'>'+esc(p.name||'이름 없음')+'</option>'}).join('')+'</optgroup>'}).join('')+'</select></div>'+
+    '<p class="hint">자기 이름을 고르면 연차와 OT가 보여요. 고른 이름은 이 기기에서 기억해요. 맨 위 ‹ › 로 달을 바꾸면 그 달 말 기준으로 보여요. 숫자가 이상하면 팀장님께 말해 주세요.'+(allT.length?' <b>'+(isAdmin()?'전체 직원':'우리 팀 전체')+'</b>를 고르면 '+(isAdmin()?'모든 직원':'우리 팀 직원')+'의 연차를 한 화면에서 봐요.':'')+'</p></section>';
+  if(pid===LV_ALL)return h+lvAll(allT);
   if(!L)return h+'<section class="panel empty">위에서 이름을 고르세요.</section>';
   return h+'<div class="lvgrid">'+lvCard(L.p)+otCard(L.p,L.team)+'</div>'}
+/* ----- 전체 직원 연차 (관리자: 모든 팀, 팀장: 자기 팀) ----- */
+var LV_ALL='*all';
+function lvAllTeams(){if(!canEditAny())return [];return S.teams.filter(function(t){return t.staff.length&&canTeam(t.id)})}
+function lvRowOf(p,asOf,today){var per=lvPer(p,asOf),T=lvTotal(p,per,asOf),u=lvUsed(p,per),list=lvList(p,per),plan=list.filter(function(e){return e.iso>today}).reduce(function(s,e){return s+e.a},0);
+  return {p:p,per:per,T:T,u:u,left:T?Math.round((T.d-u)*100)/100:null,list:list,plan:plan,pre:lv0(p,per.k),away:!!absOf(p,today)}}
+function lvLeaveName(code){var c=leavePart(code);return c==='V'?'연차':(TY[c]||{}).name||'연차'}
+function lvPerText(R){return R.p.hire?perLabel(R.per)+' · '+(R.per.n===0?'1년 미만':(R.per.n+1)+'년째'):R.per.k+'년'}
+function lvAll(teams){var asOf=monthEnd(ui.ym),today=todayIso(),sum={t:0,u:0,l:0,n:0};
+  var h='<section class="panel lvall"><div class="hb-head"><div class="grow"><h2>'+(isAdmin()?'전체 직원':'우리 팀')+' 연차 <span class="lvsub">'+ymLabel(ui.ym)+' 말 기준</span></h2><p class="lead">입사일을 넣은 직원은 입사일 기준 기간, 아니면 1월 1일~12월 31일로 세요. ‘쓴 날’은 근무표에 넣은 연차·반차·반반차이고, 오늘 이후는 예정이에요. 이름을 누르면 그 직원 화면으로 가요.</p></div><div class="row"><button class="btn" data-act="lvAllPrint">인쇄</button></div></div>';
+  h+='<div class="tblwrap"><table class="tbl lvall-t"><thead><tr><th scope="col">이름</th><th scope="col">연차 기간</th><th class="num" scope="col">총 연차</th><th class="num" scope="col">사용</th><th class="num" scope="col">남은 연차</th><th scope="col">쓴 날</th></tr></thead><tbody>';
+  teams.forEach(function(t){if(teams.length>1)h+='<tr class="lg-team"><th colspan="6">'+esc(t.name)+' <span class="muted">'+t.staff.length+'명</span></th></tr>';
+    t.staff.forEach(function(p){var R=lvRowOf(p,asOf,today);if(R.T){sum.t+=R.T.d;sum.l+=R.left;sum.n++}sum.u+=R.u;
+      h+='<tr><th scope="row"><button class="linkbtn" data-act="lvPick" data-k="'+p.id+'">'+esc(p.name||'이름 없음')+'</button>'+(R.away?'<small class="tag info">'+esc((p.abs&&p.abs.why)||'휴직')+' 중</small>':'')+'</th>'+
+        '<td class="lvall-per">'+esc(lvPerText(R))+'</td>'+
+        '<td class="num">'+(R.T?fmtNum(R.T.d)+(R.T.auto?'<small class="muted"> 법정</small>':''):'<span class="muted">미입력</span>')+'</td>'+
+        '<td class="num">'+fmtNum(R.u)+(R.plan?'<small class="muted lvall-plan">예정 '+fmtNum(R.plan)+' 포함</small>':'')+'</td>'+
+        '<td class="num'+(R.left!==null&&R.left<0?' bad':'')+'"><b>'+(R.left===null?'–':fmtNum(R.left))+'</b></td>'+
+        '<td class="lvall-days">'+(R.pre?'<span class="lvchip pre" title="이 근무표를 쓰기 전에 쓴 연차">앞서 씀 '+fmtNum(R.pre)+'일</span>':'')+
+          (R.list.length?R.list.map(function(e){var fut=e.iso>today;return '<span class="lvchip'+(fut?' plan':'')+(e.a<1?' part':'')+'" title="'+esc(lvDay(e.iso)+' '+lvLeaveName(e.code)+' '+fmtNum(e.a)+'일'+(fut?' (예정)':''))+'">'+mdShort(e.iso)+'('+DOWK[di(e.iso).dow]+') '+esc(lvLeaveName(e.code))+'</span>'}).join(''):(R.pre?'':'<span class="muted">없음</span>'))+'</td></tr>'})});
+  h+='</tbody><tfoot><tr><th scope="row">합계</th><td></td><td class="num">'+fmtNum(sum.t)+'</td><td class="num">'+fmtNum(Math.round(sum.u*100)/100)+'</td><td class="num"><b>'+fmtNum(Math.round(sum.l*100)/100)+'</b></td><td class="muted">'+(sum.n?'총 연차를 정한 '+sum.n+'명 기준':'')+'</td></tr></tfoot></table></div>';
+  h+='<p class="fine"><span class="lvchip">연차</span> 하루 · <span class="lvchip part">반차·반반차</span> 반나절 이하 · <span class="lvchip plan">예정</span> 오늘 이후. 총 연차와 입사일은 ‘팀·직원’에서 정해요.</p>';
+  return h+'</section>'}
+function lvAllPrint(){var teams=lvAllTeams(),asOf=monthEnd(ui.ym),today=todayIso();
+  var css='@page{size:A4;margin:12mm}body{font-family:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#17211E;font-size:10.5px;margin:0}h1{font-size:16px;margin:0 0 2px}p{margin:0 0 8px;color:#555}table{border-collapse:collapse;width:100%}th,td{border:1px solid #BFC8C4;padding:4px 6px;text-align:left;vertical-align:top}thead th{background:#E2EFDA}.n{text-align:right;white-space:nowrap}.team td{background:#EAF0ED;font-weight:600}.bad{color:#C2392D;font-weight:700}.plan{color:#666}';
+  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' 연차 현황 '+ymLabel(ui.ym))+'</title><style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' 연차 현황</h1><p>'+ymLabel(ui.ym)+' 말 기준 · 쓴 날의 (예정)은 오늘 이후</p><table><thead><tr><th>이름</th><th>연차 기간</th><th class="n">총 연차</th><th class="n">사용</th><th class="n">남은 연차</th><th>쓴 날</th></tr></thead><tbody>';
+  teams.forEach(function(t){if(teams.length>1)h+='<tr class="team"><td colspan="6">'+esc(t.name)+'</td></tr>';
+    t.staff.forEach(function(p){var R=lvRowOf(p,asOf,today);
+      h+='<tr><td>'+esc(p.name||'이름 없음')+'</td><td>'+esc(lvPerText(R))+'</td><td class="n">'+(R.T?fmtNum(R.T.d):'미입력')+'</td><td class="n">'+fmtNum(R.u)+'</td><td class="n'+(R.left!==null&&R.left<0?' bad':'')+'">'+(R.left===null?'–':fmtNum(R.left))+'</td><td>'+
+        [R.pre?'앞서 씀 '+fmtNum(R.pre)+'일':''].concat(R.list.map(function(e){var fut=e.iso>today;return (fut?'<span class="plan">':'')+mdShort(e.iso)+' '+esc(lvLeaveName(e.code))+(fut?'(예정)</span>':'')})).filter(Boolean).join(', ')+'</td></tr>'})});
+  return h+'</tbody></table></body></html>'}
 /* the leave days of one 연차 기간, from the roster (same rule as leaveAll) */
 function lvList(p,per){var out=[];Object.keys(S.sched).forEach(function(ym){if(ym<per.from.slice(0,7)||ym>per.to.slice(0,7))return;var m=S.sched[ym];Object.keys(m).forEach(function(tid){var c=(m[tid].cells||{})[p.id]||{};Object.keys(c).forEach(function(iso){if(iso<per.from||iso>per.to)return;var a=leaveAmt(c[iso]);if(a&&di(iso).type!=='closed')out.push({iso:iso,code:c[iso],a:a})})})});
   out.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:0});return out}
@@ -2988,6 +3031,8 @@ app.addEventListener('click',function(e){
   case 'csv':offerFile(fileBase()+'.csv','\uFEFF'+toCSV(ui.ym));break;
   case 'print':offerFile(fileBase()+' 인쇄용 표.html',printDoc(ui.ym));break;
   case 'printCal':offerFile(fileBase()+' 달력.html',printCal(ui.ym));break;
+  case 'lvPick':ui.lvWho=k;render();window.scrollTo(0,0);break;
+  case 'lvAllPrint':printNow(lvAllPrint(),S.clinic+' 연차 현황 '+ymLabel(ui.ym)+'.html');break;
   case 'printNowCal':printNow(printCal(ui.ym),fileBase()+' 달력.html');break;
   case 'printNowTable':printNow(printDoc(ui.ym),fileBase()+' 인쇄용 표.html');break;
   case 'backup':offerFile('근무표 백업 '+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S,null,1));break;
@@ -3109,7 +3154,7 @@ app.addEventListener('change',function(e){var t=e.target;
   if(t.dataset.dhh&&ui.selDate&&S.dateHours[ui.selDate]&&S.dateHours[ui.selDate].h){var hh=S.dateHours[ui.selDate].h;hh[t.dataset.k]=t.type==='checkbox'?t.checked:t.value;dConfig();render();return}
   if(t.dataset.nd){var tm=teamById(t.dataset.nd);if(tm&&canTeam(tm.id)){var nk=t.dataset.k.split('|');if(nk.length===2){var nd=tm.need.dow||(tm.need.dow={}),nx=nd[nk[1]]||(nd[nk[1]]={});nx[nk[0]]=int(t.value,0,30);t.value=nx[nk[0]]}else{tm.need[nk[0]]=int(t.value,0,30);t.value=tm.need[nk[0]]}dTeam(tm.id)}return}
   if(t.dataset.ty&&(t.dataset.k==='kind'||t.dataset.k==='time')){var ty=S.types.find(function(x){return x.id===t.dataset.ty});if(ty){ty[t.dataset.k]=t.value;dConfig();render()}return}
-  if(t.dataset.lvwho){ui.lvWho=t.value;lsSet(KEYS.who,t.value);render();var lw=document.getElementById('lvWho');if(lw)lw.focus();return}
+  if(t.dataset.lvwho){ui.lvWho=t.value;if(t.value!==LV_ALL)lsSet(KEYS.who,t.value);render();var lw=document.getElementById('lvWho');if(lw)lw.focus();return}
   if(t.dataset.avsel){ui.avSel[t.dataset.avsel]=t.value||'def';render();var avm=document.getElementById('st-'+t.dataset.avsel+'-avm');if(avm)avm.focus();return}
   if(t.dataset.st&&t.dataset.k!=='name'){var L=staffLoc(t.dataset.st);if(!L||!canTeam(L.team.id))return;var k2=t.dataset.k;
     if(k2==='pt'){L.p.pt=t.checked;clearDI();dTeam(L.team.id);render();toast(t.checked?(L.p.name||'')+' 님은 파트타임이에요. 근무표에서 정한 날만 출근하고, 자동 생성에 들어가지 않아요.':(L.p.name||'')+' 님 파트타임을 껐어요. 근무 가능 요일대로 출근해요.');var cb=document.getElementById(t.id);if(cb)cb.focus();return}
