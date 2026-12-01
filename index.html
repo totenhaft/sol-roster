@@ -102,6 +102,9 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .c-work{background:var(--accent-soft);color:var(--work-ink)}
 .c-night{background:var(--night-soft);color:var(--night)}
 .c-leave{background:var(--leave-soft);color:var(--leave)}
+.c-etcv{background:var(--surface);color:var(--leave);box-shadow:inset 0 0 0 1.5px var(--leave)}
+.c-etcam{background:linear-gradient(90deg,var(--surface) 0 50%,var(--accent-soft) 50% 100%);color:var(--leave);box-shadow:inset 0 0 0 1.5px var(--leave)}
+.c-etcpm{background:linear-gradient(90deg,var(--accent-soft) 0 50%,var(--surface) 50% 100%);color:var(--leave);box-shadow:inset 0 0 0 1.5px var(--leave)}
 .c-halfam{background:linear-gradient(90deg,var(--leave-soft) 0 50%,var(--accent-soft) 50% 100%);color:var(--leave)}
 .c-halfpm{background:linear-gradient(90deg,var(--accent-soft) 0 50%,var(--leave-soft) 50% 100%);color:var(--leave)}
 .c-halfnight{background:linear-gradient(90deg,var(--leave-soft) 0 50%,var(--night-soft) 50% 100%);color:var(--night)}
@@ -872,6 +875,13 @@ input[type=date]{height:34px;border:1px solid var(--line);border-radius:8px;back
 .lvchip.plan{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);font-weight:500}
 .lvchip.pre{background:var(--bg);color:var(--ink-2);font-weight:500}
 .lvall .tag{margin-left:6px}
+
+/* 휴가 신청: 기타 + 연차 소진 체크 */
+.vkrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.vded{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:13.5px;cursor:pointer;color:var(--ink-2)}
+.vded input{width:17px;height:17px;margin:0;accent-color:var(--leave)}
+.vded.on{border-color:var(--leave);color:var(--leave);font-weight:600;background:var(--leave-soft)}
+.vded:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <div id="app"></div>
 <script src="config.js"></script>
@@ -903,7 +913,10 @@ var BUILTIN=[
   {id:'O',name:'휴무',short:'휴',kind:'off',color:'off',desc:'정해진 휴무'},
   {id:'OT',name:'오버타임 사용',short:'OT',kind:'paid',color:'otuse',desc:'쌓인 OT로 하루 쉼 (그날 근무시간만큼 OT에서 빠져요)'},
   {id:'OTD',name:'대체오프',short:'OT휴',kind:'paid',color:'otd',desc:'모은 OT로 하루 쉼: 평일 9시간(야간 3번), 토요일 3시간(야간 1번). 야간 진료 있는 날도 18시 퇴근한 하루로 봐요'},
-  {id:'SUB',name:'대체휴무',short:'대휴',kind:'paid',color:'sub',desc:'공휴일에 근무한 대신 쉬는 날 (근태에서 공휴일 근무와 상계)'}
+  {id:'SUB',name:'대체휴무',short:'대휴',kind:'paid',color:'sub',desc:'공휴일에 근무한 대신 쉬는 날 (근태에서 공휴일 근무와 상계)'},
+  {id:'EX',name:'기타 휴가',short:'기타',kind:'paid',time:'full',color:'etcv',lvOnly:true,desc:'연차를 쓰지 않는 휴가 (예비군·산전검진·외부 교육·경조사 등, 휴가 신청에서 들어가요)'},
+  {id:'EA',name:'기타 휴가(오전)',short:'기타',sub:'오전',kind:'in',time:'pm',half:true,color:'etcam',lvOnly:true,desc:'오전에 기타 휴가, 오후에 근무 (연차 안 씀)'},
+  {id:'EP',name:'기타 휴가(오후)',short:'기타',sub:'오후',kind:'in',time:'am',half:true,color:'etcpm',lvOnly:true,desc:'오전에 근무, 오후에 기타 휴가 (연차 안 씀)'}
 ];
 /* 대체오프: 모은 OT로 하루 쉬어요. 평일 9시간(야간 3시간 × 3번), 토요일 3시간(× 1번만). 야간 진료 있는 날도 18시까지인 하루로 봐요 */
 function otdMin(d){return d&&d.dow===6?180:540}
@@ -1041,7 +1054,8 @@ function rebuildTypes(){TY={};BUILTIN.forEach(function(t){TY[t.id]=t});S.types.f
   /* 외근·교육처럼 병원 밖에서 일한 날도 돌아와서 야간을 할 수 있어요: 한 칸에 'T1N'(외근+야간)으로 같이 넣어요 */
   S.types.forEach(function(t){if(t.kind!=='out')return;var id=t.id+'N';if(TY[id])return;TY[id]={id:id,name:t.name+'+야간',short:t.short+'야',kind:'out',time:t.time==='pm'?'pm':'full',night:true,base:t.id,color:t.color,desc:t.name+' 다녀와서 야간 진료 근무'}})}
 rebuildTypes();
-function allTypes(){return BUILTIN.slice(0,4).concat(BUILTIN.slice(4),S.types)}
+/* 휴가 신청에서만 들어가는 형태(기타 휴가)는 붓·버튼 목록에 넣지 않아요 */
+function allTypes(){return BUILTIN.filter(function(t){return !t.lvOnly}).concat(S.types)}
 
 function freshDirty(){return {config:false,teams:{},rosters:{},att:{}}}
 var ui={avSel:{},rv:(lsGet(KEYS.view)==='table'?'table':'cal'),selDay:null,selSec:null,leaveKind:'V',etcAdd:null,adjKind:'e',adjAmt:'30',view:MODE==='server'?'loading':'app',tab:(sess&&sess.tab)||'roster',ym:(sess&&sess.ym)||null,team:(sess&&sess.team)||'all',brush:'V',
@@ -1566,7 +1580,7 @@ function secItems(sec,iso,d,teams,Y){var out=[];
       if(p.calHide&&inOff(ro,p,iso,d)&&!fixedOff(ro,p,iso,d))out.push(nameItem(p.name,noteOf(ro,p.id,iso),v==='SUB'?'대체휴무':v==='OTD'?'대체오프':'휴무','offmark'))});return out}
   if(sec.k==='off'){var t=sec.t,ro=roster(ui.ym,t.id);if(d.dow===0)return out;t.staff.forEach(function(p){if(inOff(ro,p,iso,d)&&!(p.pt&&fixedOff(ro,p,iso,d))){var ov=cellCode(ro,p.id,iso);out.push(nameItem(p.name,noteOf(ro,p.id,iso),ov==='SUB'?'대휴':ov==='OTD'?esc('대체오프'+otdLabel(ro,p,iso)):''))}});return out}
   teams.forEach(function(t){var ro=roster(ui.ym,t.id);t.staff.forEach(function(p){var v=cellCode(ro,p.id,iso),nt=noteOf(ro,p.id,iso);if(!v)return;
-    if(sec.k==='leave'){if(leaveAmt(v))out.push(nameItem(p.name,nt,leaveTag(v,Y[p.id+'|'+iso],iso)));else if(isWork(v)&&gr(ro,p.id,iso)==='P')out.push(nameItem(p.name,nt,'휴무희망','req'));return}
+    if(sec.k==='leave'){if(leaveAmt(v))out.push(nameItem(p.name,nt,leaveTag(v,Y[p.id+'|'+iso],iso)));else if(v==='EX'||v==='EA'||v==='EP')out.push(nameItem(p.name,nt,'기타'+(v==='EA'?' 오전':v==='EP'?' 오후':'')+' · 연차 안 씀'));else if(isWork(v)&&gr(ro,p.id,iso)==='P')out.push(nameItem(p.name,nt,'휴무희망','req'));return}
     if(sec.k==='etc'){var tp=TY[v],tx=adjText(v,d,ro,p,iso);
       if(v==='OT'){out.push(nameItem(p.name,nt,'OT 하루 ('+hLong(otUse(ro,p,iso))+')','',true));return}
       if(!BUILTIN_IDS[v]){out.push(nameItem(p.name,nt,esc((tp.base?TY[tp.base]:tp).name)+(tx?' '+tx:''),'',true));return}
@@ -2005,15 +2019,19 @@ function todayIso(){var t=new Date();return isoOf(t.getFullYear(),t.getMonth()+1
  * 직원: 이름 + 휴가 PIN(처음 신청할 때 직접 만들어요)으로 연차·반차·반반차·출산전후휴가를 신청해요. 결재 전에는 철회, 승인 뒤에는 취소 요청.
  * 팀장: 자기 팀 신청을 1차 승인·반려. 관리자: 최종 승인(근무표에 자동으로 들어가요)·반려·취소 처리.
  * 신청 기록과 결재가 끝난 A4 신청서(PDF)는 서버(관리자 구글 드라이브)에 남아요. */
-var VK=[['V','연차'],['H','반차'],['Q','반반차'],['M','출산전후휴가']];
+var VK=[['V','연차'],['H','반차'],['Q','반반차'],['M','출산전후휴가'],['E','기타']];
+var VE_UNIT=[['F','종일'],['A','오전'],['P','오후']];
+/* 기타 휴가 칸: 연차 소진이면 연차·반차, 아니면 연차를 안 쓰는 기타 휴가 */
+function vECode(f){return f.ded?(f.eunit==='A'?'HA':f.eunit==='P'?'HP':'V'):(f.eunit==='A'?'EA':f.eunit==='P'?'EP':'EX')}
 var VST={w1:'팀장 승인 대기',w2:'관리자 승인 대기',ok:'승인',no:'반려',drop:'철회',cx:'취소'};
 var V_IDLE=15*60*1000;   // 휴가 PIN으로 들어온 뒤 15분 동안 아무것도 안 하면 다시 PIN을 물어요 (같이 쓰는 PC)
-function vForm(){return ui.vform||(ui.vform={kind:'V',from:'',to:'',half:'HA',q:'Q1',md:90,reason:'',pick:{}})}
+function vForm(){return ui.vform||(ui.vform={kind:'V',from:'',to:'',half:'HA',q:'Q1',md:90,reason:'',pick:{},etc:'',ded:false,eunit:'F'})}
 function vDiff(a,b){return Math.round((dateOf(b)-dateOf(a))/86400000)}
 function vRange(a,b){var out=[];if(!a)return out;if(!b||b<a)b=a;for(var x=a,i=0;x<=b&&i<62;i++,x=addDays(x,1))out.push(x);return out}
 function vDate(iso,y){var q=parts(iso);return (y||q[0]!==new Date().getFullYear()?q[0]+'. ':'')+q[1]+'. '+q[2]+'.('+DOWK[dateOf(iso).getDay()]+')'}
 function vShort(iso){var q=parts(iso);return q[1]+'/'+q[2]+'('+DOWK[dateOf(iso).getDay()]+')'}
-function vKindName(r){return r.kind==='M'?'출산전후휴가':r.kind==='V'?'연차':(TY[r.days[0].code]||{}).name||r.label}
+function vKindName(r){return r.kind==='M'?'출산전후휴가':r.kind==='E'?'기타 · '+(r.etc||'')+(r.days&&r.days[0]&&/A$|^HA$/.test(r.days[0].code)?' (오전)':r.days&&r.days[0]&&/P$|^HP$/.test(r.days[0].code)?' (오후)':''):r.kind==='V'?'연차':(TY[r.days[0].code]||{}).name||r.label}
+function vDeducts(r){return r.kind!=='M'&&!(r.kind==='E'&&!r.ded)}
 function vAmt(r){return r.kind==='M'?r.amount+'일':fmtNum(r.amount)+'일'}
 function vPeriod(r){return r.from===r.to?vDate(r.from):vDate(r.from)+' ~ '+vDate(r.to)}
 function vOverlap(a,b){if(a.kind==='M'||b.kind==='M')return a.from<=b.to&&b.from<=a.to;var s={};(a.days||[]).forEach(function(x){s[x.iso]=1});return (b.days||[]).some(function(x){return s[x.iso]})}
@@ -2031,11 +2049,12 @@ function vDayInfo(L,iso){var d=di(iso),p=L.p;if(d.type==='closed')return {can:fa
 function vPicked(L,f){return vRange(f.from,f.to).filter(function(iso){var x=vDayInfo(L,iso);if(!x.can)return false;return f.pick[iso]!==undefined?f.pick[iso]:x.def})}
 /* 남은 연차: 근무표에 들어 있는 연차 + 아직 결재 중인 내 신청을 뺀 값 */
 function vRemain(L,iso){var p=L.p,per=lvPer(p,iso),T=lvTotal(p,per,iso);if(!T)return null;
-  var wait=(ui.vmine||[]).filter(function(r){return (r.st==='w1'||r.st==='w2')&&r.kind!=='M'&&lvPer(p,r.from).k===per.k}).reduce(function(s,r){return s+r.amount},0);
+  var wait=(ui.vmine||[]).filter(function(r){return (r.st==='w1'||r.st==='w2')&&vDeducts(r)&&lvPer(p,r.from).k===per.k}).reduce(function(s,r){return s+r.amount},0);
   return {left:Math.round((T.d-lvUsed(p,per)-wait)*100)/100,wait:wait}}
 function vSummary(L,f){var kind=f.kind,msgs=[],ok=true,amt=0,days=[],rem=null,head='';
   if(!f.from)return {ok:false,html:'<p class="muted vsum-h">날짜를 고르면 며칠인지 보여요.</p>'};
   if(kind==='V'){days=vPicked(L,f);amt=days.length;if(!amt){ok=false;msgs.push('쉴 날을 하나 이상 고르세요.')}}
+  else if(kind==='E'){days=vPicked(L,f);amt=days.length*(f.eunit==='F'?1:0.5);if(!days.length){ok=false;msgs.push('쉴 날을 하나 이상 고르세요.')}if(!String(f.etc||'').trim()){ok=false;msgs.push('기타 내용을 적어 주세요 (예: 예비군 참석).')}}
   else if(kind==='H'||kind==='Q'){var x=vDayInfo(L,f.from);if(!x.can){ok=false;msgs.push('그날은 신청할 수 없어요 ('+x.tag+').')}else if(!x.def)msgs.push('근무표에서 그날은 ‘'+x.tag+'’(으)로 되어 있어요. 맞는지 확인하세요.');days=[f.from];amt=kind==='H'?0.5:0.25}
   else{if(!f.to||f.to<f.from){ok=false;msgs.push('마지막 날을 확인하세요.')}else amt=vDiff(f.from,f.to)+1;if(amt>150){ok=false;msgs.push('한 번에 150일까지 신청할 수 있어요.')}}
   var me={kind:kind,from:f.from,to:kind==='M'?f.to:(days[days.length-1]||f.from),days:days.map(function(x){return {iso:x}})};
@@ -2043,7 +2062,8 @@ function vSummary(L,f){var kind=f.kind,msgs=[],ok=true,amt=0,days=[],rem=null,he
   if(clash){ok=false;msgs.push('이미 신청한 휴가('+vKindName(clash)+' '+vPeriod(clash)+')와 날짜가 겹쳐요.')}
   if(f.from<todayIso())msgs.push('지난 날짜가 들어 있어요. 이미 쉰 날을 나중에 신청하는 거라면 그대로 신청하세요.');
   if(kind==='M')head='출산전후휴가 <b>'+amt+'일</b>'+(ok&&f.to?' <span class="muted">· '+vDate(f.from)+' ~ '+vDate(f.to)+'</span>':'');
-  else{head=(kind==='V'?'연차':esc(TY[kind==='H'?f.half:f.q].name))+' <b>'+fmtNum(amt)+'일</b>';rem=vRemain(L,f.from);
+  else if(kind==='E'&&!f.ded)head='기타'+(String(f.etc||'').trim()?' · '+esc(f.etc.trim()):'')+' <b>'+fmtNum(amt)+'일</b>'+(f.eunit==='A'?' (오전)':f.eunit==='P'?' (오후)':'')+' <span class="vsum-r">연차 소진 안 함 · 연차는 그대로예요</span>';
+  else{head=(kind==='E'?'기타'+(String(f.etc||'').trim()?' · '+esc(f.etc.trim()):'')+' · 연차 소진':kind==='V'?'연차':esc(TY[kind==='H'?f.half:f.q].name))+' <b>'+fmtNum(amt)+'일</b>';rem=vRemain(L,f.from);
     if(rem){head+=' <span class="vsum-r">남은 연차 '+fmtNum(rem.left)+'일 → <b'+(rem.left-amt<0?' class="bad"':'')+'>'+fmtNum(Math.round((rem.left-amt)*100)/100)+'일</b></span>'+(rem.wait?' <small class="muted">(결재 중인 신청 '+fmtNum(rem.wait)+'일을 뺐어요)</small>':'');if(rem.left-amt<0)msgs.push('남은 연차보다 많아요. 신청은 할 수 있지만 팀장님과 먼저 이야기하세요.')}
     else msgs.push('총 연차가 아직 정해지지 않아서 남은 연차를 계산하지 못했어요.')}
   return {ok:ok,amt:amt,days:days,remain:rem?rem.left:null,html:'<p class="vsum-h">'+head+'</p>'+msgs.map(function(m){return '<p class="fine vwarn">'+esc(m)+'</p>'}).join('')}}
@@ -2072,12 +2092,16 @@ function vStaff(){var me=ui.vme,teams=S.teams.filter(function(t){return t.staff.
   if(ui.verr)h+='<p class="err" role="alert">'+esc(ui.verr)+'</p>';
   return h+vFormHtml(L)+'</section>'+vMineHtml()}
 function vFormHtml(L){var f=vForm(),kind=f.kind,h='<div class="vac-form">';
-  h+='<div class="vf"><span class="vlab" id="vKindL">휴가 종류</span><div class="seg" role="radiogroup" aria-labelledby="vKindL">'+VK.map(function(k){return '<button type="button" role="radio" aria-checked="'+(kind===k[0])+'" data-act="vKind" data-k="'+k[0]+'">'+k[1]+'</button>'}).join('')+'</div></div>';
-  if(kind==='V'){
+  h+='<div class="vf"><span class="vlab" id="vKindL">휴가 종류</span><div class="vkrow"><div class="seg" role="radiogroup" aria-labelledby="vKindL">'+VK.map(function(k){return '<button type="button" role="radio" aria-checked="'+(kind===k[0])+'" data-act="vKind" data-k="'+k[0]+'">'+k[1]+'</button>'}).join('')+'</div>'+
+    (kind==='E'?'<label class="vded'+(f.ded?' on':'')+'"><input type="checkbox" id="vDed" data-vded="1"'+(f.ded?' checked':'')+'><span>'+(f.ded?'연차 소진':'연차 소진 안 함')+'</span></label>':'')+'</div>'+
+    (kind==='E'?'<p class="fine">예비군·산전검진·외부 교육·경조사처럼 연차 종류가 아닌 휴가예요. 연차에서 빼야 하면 <b>연차 소진</b>에 체크하세요. 체크하지 않으면 연차는 그대로예요.</p>':'')+'</div>';
+  if(kind==='E')h+='<div class="vf vreason"><label for="vEtc">기타 내용 <span class="muted">(필수, 30자까지)</span></label><input type="text" id="vEtc" data-vf="etc" maxlength="30" value="'+esc(f.etc||'')+'" placeholder="예: 예비군 참석, 산전검진, 외부 교육, 경조사(부친 회갑)"></div>';
+  if(kind==='V'||kind==='E'){
     h+='<div class="row vrow"><div class="vf"><label for="vFrom">첫날</label><input type="date" id="vFrom" data-vf="from" value="'+f.from+'"></div><span class="vtil" aria-hidden="true">~</span><div class="vf"><label for="vTo">마지막 날</label><input type="date" id="vTo" data-vf="to" value="'+(f.to||f.from)+'"'+(f.from?' min="'+f.from+'"':'')+'></div></div>';
     if(f.from){var ds=vRange(f.from,f.to);h+='<div class="vf"><span class="vlab">쉬는 날 <span class="muted">(누르면 넣거나 빼요)</span></span><div class="vdays">'+ds.map(function(iso){var x=vDayInfo(L,iso),on=x.can&&(f.pick[iso]!==undefined?f.pick[iso]:x.def),d=di(iso);
         return '<button type="button" class="vday'+(on?' on':'')+(d.dow===0?' sun':d.dow===6?' sat':'')+'" data-act="vDay" data-k="'+iso+'" aria-pressed="'+on+'"'+(x.can?'':' disabled')+'><span>'+vShort(iso)+'</span>'+(x.tag?'<small>'+esc(x.tag)+'</small>':'')+'</button>'}).join('')+'</div>'+
-        (vRange(f.from,f.to).length>=62?'<p class="fine vwarn">한 번에 62일 안에서 고르세요.</p>':'')+'<p class="fine">휴진일과 근무표에서 이미 쉬는 날(휴무·연차 등)은 처음부터 빠져 있어요.</p></div>'}}
+        (vRange(f.from,f.to).length>=62?'<p class="fine vwarn">한 번에 62일 안에서 고르세요.</p>':'')+'<p class="fine">휴진일과 근무표에서 이미 쉬는 날(휴무·연차 등)은 처음부터 빠져 있어요.</p></div>'}
+    if(kind==='E')h+='<div class="vf"><span class="vlab" id="vEuL">시간</span><div class="seg" role="radiogroup" aria-labelledby="vEuL">'+VE_UNIT.map(function(u){return '<button type="button" role="radio" aria-checked="'+(f.eunit===u[0])+'" data-act="vEu" data-k="'+u[0]+'">'+u[1]+'</button>'}).join('')+'</div></div>'}
   else if(kind==='H'||kind==='Q'){var opts=kind==='H'?['HA','HP']:['Q1','Q2','Q3','Q4'],cur=kind==='H'?f.half:f.q;
     h+='<div class="row vrow"><div class="vf"><label for="vFrom">날짜</label><input type="date" id="vFrom" data-vf="from" value="'+f.from+'"></div></div>';
     h+='<div class="vf"><span class="vlab" id="vUnitL">시간</span><div class="seg" role="radiogroup" aria-labelledby="vUnitL">'+opts.map(function(c){return '<button type="button" role="radio" aria-checked="'+(cur===c)+'" data-act="vUnit" data-k="'+c+'">'+esc(TY[c].name)+'</button>'}).join('')+'</div><p class="fine">'+esc(TY[cur].desc)+'</p></div>'}
@@ -2110,8 +2134,8 @@ function vItem(r,mode){var me=mode==='me',a=[];
   var ask=ui.vask&&ui.vask.id===r.id?ui.vask.k:'';
   var askLab={cxreq:['취소 요청 사유','취소 요청 보내기'],reject:['반려 사유','반려하기'],cancel:['취소 사유','취소하고 근무표에서 빼기']}[ask];
   var h='<li class="vit st-'+r.st+'"><div class="vit-top"><div class="vit-t"><b>'+(me?'':esc(r.name)+' <span class="muted">'+esc(vTeamName(r))+'</span> · ')+esc(vKindName(r))+' '+vAmt(r)+'</b>'+vStChip(r)+'</div><span class="vno muted">'+esc(r.no||'')+'</span></div>'+
-    '<div class="vit-d">'+vPeriod(r)+(r.kind==='V'&&r.days.length>1?'<small> — '+r.days.map(function(x){return vShort(x.iso)}).join(', ')+'</small>':'')+'</div>'+
-    (r.reason?'<div class="vit-r">사유: '+esc(r.reason)+'</div>':'')+(r.kind!=='M'&&r.remain!==null&&r.remain!==undefined&&!me?'<div class="vit-r muted">신청할 때 남은 연차 '+fmtNum(r.remain)+'일 → '+fmtNum(Math.round((r.remain-r.amount)*100)/100)+'일</div>':'')+
+    '<div class="vit-d">'+vPeriod(r)+(r.kind==='E'?' <span class="ottag'+(r.ded?' pay':'')+'">'+(r.ded?'연차 소진':'연차 소진 안 함')+'</span>':'')+((r.kind==='V'||r.kind==='E')&&r.days.length>1?'<small> — '+r.days.map(function(x){return vShort(x.iso)}).join(', ')+'</small>':'')+'</div>'+
+    (r.reason?'<div class="vit-r">사유: '+esc(r.reason)+'</div>':'')+(vDeducts(r)&&r.remain!==null&&r.remain!==undefined&&!me?'<div class="vit-r muted">신청할 때 남은 연차 '+fmtNum(r.remain)+'일 → '+fmtNum(Math.round((r.remain-r.amount)*100)/100)+'일</div>':'')+
     vSteps(r)+(r.cxq?'<div class="vit-c">취소 요청 · '+fmtTime(r.cxq.at)+(r.cxq.why?' · '+esc(r.cxq.why):'')+'</div>':'')+
     (r.done&&(r.st==='no'||r.st==='cx'||r.st==='drop')?'<div class="vit-c">'+VST[r.st]+' · '+esc(r.done.by)+' · '+fmtTime(r.done.at)+(r.done.why?' · '+esc(r.done.why):'')+'</div>':'')+
     (isAdmin()&&r.pdfErr&&!me?'<div class="vit-c bad">PDF 저장 실패: '+esc(r.pdfErr)+'</div>':'')+
@@ -2163,11 +2187,12 @@ function vPinSave(){var o=(document.getElementById('vOld')||{}).value||'',a=(doc
   api('staffPin',{sid:ui.vme.sid,old:o,spin:a}).then(function(r){if(!r.ok){ui.verr=vErr(r);render();return}ui.vme.spin=a;vTouch();ui.vpinch=false;ui.verr='';render();toast('휴가 PIN을 바꿨어요.')},function(e){ui.verr='서버에 연결하지 못했어요. ('+(e&&e.message||'')+')';render()})}
 function vSend(){var me=ui.vme,L=me&&staffLoc(me.sid),f=vForm();if(!L||ui.vbusy)return;var sm=vSummary(L,f);if(!sm.ok)return;
   var item={kind:f.kind,from:f.from,to:f.kind==='M'?f.to:(sm.days[sm.days.length-1]||f.from),reason:f.reason,remain:sm.remain,
-    days:f.kind==='M'?[]:sm.days.map(function(iso){return {iso:iso,code:f.kind==='V'?'V':f.kind==='H'?f.half:f.q}})};
+    days:f.kind==='M'?[]:sm.days.map(function(iso){return {iso:iso,code:f.kind==='E'?vECode(f):f.kind==='V'?'V':f.kind==='H'?f.half:f.q}})};
+  if(f.kind==='E'){item.etc=String(f.etc||'').trim();item.ded=!!f.ded;if(!f.ded)item.remain=null}
   ui.vbusy='send';ui.verr='';vTouch();render();
   api('leaveSubmit',{sid:me.sid,spin:me.spin,item:item}).then(function(r){ui.vbusy='';
     if(!r.ok){ui.verr=vErr(r);if(r.error==='spin'||r.error==='locked'||r.error==='nospin'){ui.vme=null;ui.vmine=null}render();return}
-    (ui.vmine||(ui.vmine=[])).unshift(r.item);ui.vform={kind:f.kind,from:'',to:'',half:f.half,q:f.q,md:f.md,reason:'',pick:{}};
+    (ui.vmine||(ui.vmine=[])).unshift(r.item);ui.vform={kind:f.kind,from:'',to:'',half:f.half,q:f.q,md:f.md,reason:'',pick:{},etc:'',ded:false,eunit:'F'};
     toast('신청했어요. '+(r.item.st==='w1'?'팀장':'관리자')+' 승인을 기다려요.');if(canEditAny())vLoadList();render()},
     function(e){ui.vbusy='';ui.verr=(e&&e.timeout?'구글 서버 응답이 늦어요. 잠시 뒤 ‘내 신청’에 들어갔는지 확인하고, 없으면 다시 신청하세요.':'서버에 연결하지 못했어요. ('+(e&&e.message||'')+')');render()})}
 /* 승인·반려 뒤 서버가 바꾼 근무표·직원(출산휴가) 칸을 이 화면에도 넣어요. 내가 고치던 칸은 그대로 두고 합쳐요 */
@@ -2205,7 +2230,8 @@ function vClick(act,k,t){var f=vForm();switch(act){
   case 'vOut':ui.vme=null;ui.vmine=null;ui.verr='';ui.vpinch=false;ui.vask=null;render();return true;
   case 'vPinCh':ui.vpinch=!ui.vpinch;ui.verr='';vTouch();render();return true;
   case 'vPinSave':vPinSave();return true;
-  case 'vKind':f.kind=k;f.pick={};if(k!=='V'&&k!=='M')f.to='';if(k==='M'&&f.from)f.to=addDays(f.from,f.md-1);vTouch();render();return true;
+  case 'vEu':f.eunit=k;vTouch();render();return true;
+  case 'vKind':f.kind=k;f.pick={};if(k!=='V'&&k!=='M'&&k!=='E')f.to='';if(k==='M'&&f.from)f.to=addDays(f.from,f.md-1);vTouch();render();return true;
   case 'vUnit':if(f.kind==='H')f.half=k;else f.q=k;render();return true;
   case 'vMd':f.md=+k;if(f.from)f.to=addDays(f.from,f.md-1);render();return true;
   case 'vDay':var L=ui.vme&&staffLoc(ui.vme.sid);if(!L)return true;var x=vDayInfo(L,k),on=f.pick[k]!==undefined?f.pick[k]:x.def;f.pick[k]=!on;vTouch();render();var b=app.querySelector('.vday[data-k="'+k+'"]');if(b)b.focus();return true;
@@ -2222,12 +2248,14 @@ function vClick(act,k,t){var f=vForm();switch(act){
   case 'vReset':vReset(k);return true}
   return false}
 function vChange(t){var f=vForm();
+  if(t.dataset.vded){f.ded=!!t.checked;vTouch();render();var cb=document.getElementById('vDed');if(cb)cb.focus();return true}
   if(t.dataset.vwho){ui.vwho=t.value;ui.verr='';if(t.value)lsSet(KEYS.who,t.value);render();var el=document.getElementById(t.value?'vPin':'vWho');if(el)el.focus();return true}
   if(t.dataset.vyear){ui.vyear=t.value;ui.vlist=null;vLoadList();render();return true}
-  if(t.dataset.vf==='from'||t.dataset.vf==='to'){var v=t.value||'';if(t.dataset.vf==='from'){f.from=v;if(f.kind==='M')f.to=v?addDays(v,f.md-1):'';else if(f.kind==='V'&&(!f.to||f.to<v||vDiff(v,f.to)>61))f.to=v}else{f.to=v&&f.from&&v<f.from?f.from:v}
+  if(t.dataset.vf==='from'||t.dataset.vf==='to'){var v=t.value||'';if(t.dataset.vf==='from'){f.from=v;if(f.kind==='M')f.to=v?addDays(v,f.md-1):'';else if((f.kind==='V'||f.kind==='E')&&(!f.to||f.to<v||vDiff(v,f.to)>61))f.to=v}else{f.to=v&&f.from&&v<f.from?f.from:v}
     f.pick={};vTouch();render();var el2=document.getElementById(t.id);if(el2)el2.focus();return true}
   return false}
-function vInput(t){if(t.dataset.vf==='reason'){vForm().reason=t.value;return true}return false}
+function vInput(t){if(t.dataset.vf==='reason'){vForm().reason=t.value;return true}
+  if(t.dataset.vf==='etc'){var f=vForm(),had=!!String(f.etc||'').trim();f.etc=t.value;if(had!==!!t.value.trim()){var box=app.querySelector('.vsum'),L=ui.vme&&staffLoc(ui.vme.sid);if(box&&L){var sm=vSummary(L,f);box.innerHTML=sm.html;var sb=app.querySelector('[data-act="vSend"]');if(sb)sb.disabled=!(sm.ok&&!ui.vbusy)}}return true}return false}
 function lvTab(){var teams=S.teams.filter(function(t){return t.staff.length});
   if(!teams.length)return '<section class="panel empty">아직 직원이 없어요.</section>';
   var allT=lvAllTeams(),pid=ui.lvWho!==undefined?ui.lvWho:(lsGet(KEYS.who)||'');if(pid===LV_ALL&&!allT.length)pid='';var L=pid&&pid!==LV_ALL?staffLoc(pid):null;
@@ -3353,10 +3381,10 @@ function printCal(ym){var teams=visibleTeams().filter(function(t){return t.staff
   h+='<script>window.addEventListener("load",function(){setTimeout(function(){window.print()},500)})<\/script></body></html>';
   return h}
 function printDoc(ym){var dates=monthDates(ym),teams=visibleTeams().filter(function(t){return t.staff.length}),st=stats(ym,teams);
-  var colors={work:['#DCEEE7','#155240'],night:['#E3E5F6','#3B468E'],halfnight:['#E3E5F6','#3B468E'],otuse:['#ECE2F7','#5A3590'],otd:['#ECE2F7','#5A3590'],sub:['#D6EEF4','#105D70'],leave:['#FAEDD2','#94600A'],halfam:['#FAEDD2','#94600A'],halfpm:['#FAEDD2','#94600A'],q1:['#FAEDD2','#94600A'],q2:['#FAEDD2','#94600A'],q3:['#FAEDD2','#94600A'],q4:['#FAEDD2','#94600A'],qn1:['#E3E5F6','#3B468E'],qn2:['#E3E5F6','#3B468E'],qn3:['#E3E5F6','#3B468E'],qn4:['#E3E5F6','#3B468E'],off:['#FFDCC8','#A63F12'],blue:['#DDE8FA','#1F4E9C'],violet:['#ECE2F7','#5A3590'],rose:['#F8DFE6','#982B4A'],cyan:['#D6EEF4','#105D70'],lime:['#E7EFD0','#4C5E12'],slate:['#E3E7EA','#3D4A55']};
+  var colors={work:['#DCEEE7','#155240'],night:['#E3E5F6','#3B468E'],halfnight:['#E3E5F6','#3B468E'],otuse:['#ECE2F7','#5A3590'],otd:['#ECE2F7','#5A3590'],sub:['#D6EEF4','#105D70'],leave:['#FAEDD2','#94600A'],etcv:['#FFFFFF','#94600A'],etcam:['#FFFFFF','#94600A'],etcpm:['#FFFFFF','#94600A'],halfam:['#FAEDD2','#94600A'],halfpm:['#FAEDD2','#94600A'],q1:['#FAEDD2','#94600A'],q2:['#FAEDD2','#94600A'],q3:['#FAEDD2','#94600A'],q4:['#FAEDD2','#94600A'],qn1:['#E3E5F6','#3B468E'],qn2:['#E3E5F6','#3B468E'],qn3:['#E3E5F6','#3B468E'],qn4:['#E3E5F6','#3B468E'],off:['#FFDCC8','#A63F12'],blue:['#DDE8FA','#1F4E9C'],violet:['#ECE2F7','#5A3590'],rose:['#F8DFE6','#982B4A'],cyan:['#D6EEF4','#105D70'],lime:['#E7EFD0','#4C5E12'],slate:['#E3E7EA','#3D4A55']};
   var css='@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#17211E;margin:14px}h1{font-size:16px;margin:0 0 2px}p{margin:0 0 8px;font-size:10.5px;color:#55615C}table{border-collapse:collapse;width:100%;font-size:9.5px;table-layout:fixed}th,td{border:1px solid #C9D2CE;text-align:center;padding:2px 0;height:20px;overflow:hidden;white-space:nowrap}th.n,td.n{width:80px;text-align:left;padding-left:4px}th.s,td.s{width:32px}td small{display:block;font-size:7px;line-height:1;font-weight:600}td.n small{font-size:8px;font-weight:400;color:#55615C}.sat{color:#2352B0}.sun{color:#C2392D}.x{background:#EEF1EF}.g td{background:#F2F5F3;font-weight:600;text-align:left;padding-left:4px}.t td{font-weight:600}.short{color:#C2392D;background:#FBE2DE}.leg{margin-top:6px;font-size:10px;color:#55615C}';
   Object.keys(TY).forEach(function(k){var t=TY[k],c=colors[t.color]||colors.slate;css+='.k-'+k+'{background:'+c[0]+';color:'+c[1]+';font-weight:600}'});
-  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' '+ymLabel(ym)+' 근무표')+'</title>'+FONT_LINK+'<style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' · '+ymLabel(ym)+' 근무표'+(ui.team!=='all'?' · '+esc((teamById(ui.team)||{}).name||''):'')+'</h1><p>'+allTypes().filter(function(t){return !t.q}).map(function(t){return esc(t.short+' '+t.name)}).join(' · ')+' · 반반 반반차(전앞·전뒤 = 오전 앞·뒤 2시간, 후앞·후뒤 = 오후 앞·뒤 2시간) · 반반야 반반차+야간'+S.types.filter(function(t){return t.kind==='out'}).map(function(t){return ' · '+esc(t.short+'야 '+t.name+' 다녀와서 야간')}).join('')+' · 조1.5 = 1시간 30분 일찍 퇴근 · 늦1 = 1시간 늦게 출근 · 회색 칸은 휴진·공휴일</p><table><thead><tr><th class="n">이름</th>';
+  var h='<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.clinic+' '+ymLabel(ym)+' 근무표')+'</title>'+FONT_LINK+'<style>'+css+'</style></head><body><h1>'+esc(S.clinic)+' · '+ymLabel(ym)+' 근무표'+(ui.team!=='all'?' · '+esc((teamById(ui.team)||{}).name||''):'')+'</h1><p>'+allTypes().filter(function(t){return !t.q}).map(function(t){return esc(t.short+' '+t.name)}).join(' · ')+' · 반반 반반차(전앞·전뒤 = 오전 앞·뒤 2시간, 후앞·후뒤 = 오후 앞·뒤 2시간) · 반반야 반반차+야간'+S.types.filter(function(t){return t.kind==='out'}).map(function(t){return ' · '+esc(t.short+'야 '+t.name+' 다녀와서 야간')}).join('')+' · 기타 기타 휴가(예비군·산전검진 등, 연차 안 씀) · 조1.5 = 1시간 30분 일찍 퇴근 · 늦1 = 1시간 늦게 출근 · 회색 칸은 휴진·공휴일</p><table><thead><tr><th class="n">이름</th>';
   dates.forEach(function(iso){var d=di(iso),c=d.dow===6?'sat':(d.dow===0||d.hol)?'sun':'';h+='<th class="'+c+'">'+d.day+'<br>'+DOWK[d.dow]+'</th>'});
   h+='<th class="s">근무</th><th class="s">야간</th><th class="s">연차</th></tr></thead><tbody>';
   teams.forEach(function(team){var ro=roster(ym,team.id);h+='<tr class="g"><td colspan="'+(dates.length+4)+'">'+esc(team.name)+(leaderNames(team)?' (팀장 '+esc(leaderNames(team))+')':'')+'</td></tr>';
