@@ -204,7 +204,7 @@ function pinsInfo_(d) {
 }
 
 /* ---------- actions ---------- */
-var VERSION = 29;
+var VERSION = 30;
 function statusOf_(d, p) {
   return {
     ok: true, version: VERSION, hasAdmin: !!p.ADMIN_PIN, viewPin: !!p.VIEW_PIN, clinic: d.config.clinic,
@@ -468,6 +468,21 @@ function cleanLt_(o) {
   return r;
 }
 // OT 적립 { sid: { 'YYYY-MM-DD': 분 } }
+/** 추가근무 OT 중 '다음 달로 이월'로 기록한 시간(분). 그날 추가근무 OT보다 많을 수 없어요 */
+function cleanOtc_(a, ot, ids, ym) {
+  var r = {};
+  Object.keys(a || {}).forEach(function (sid) {
+    if (!ids[sid]) return;
+    var row = {};
+    Object.keys(a[sid] || {}).forEach(function (iso) {
+      if (iso.indexOf(ym) !== 0) return;
+      var v = Math.min(r5_(a[sid][iso], 600), r5_(((ot || {})[sid] || {})[iso], 600));
+      if (v > 0) row[iso] = v;
+    });
+    if (Object.keys(row).length) r[sid] = row;
+  });
+  return r;
+}
 function cleanOt_(a, ids, ym) {
   var r = {};
   Object.keys(a || {}).forEach(function (sid) {
@@ -567,7 +582,7 @@ function saveRoster_(req) {
     return outv;
   }
   histAdd_([{ k: 'r|' + ym + '|' + tid, team: tid, label: (d.teams[tid].name || '팀') + ' ' + ymLabel_(ym) + ' 근무표', prev: cur || null, by: actorName_(a) }]);
-  m[tid] = { cells: clean(r.cells), locks: clean(r.locks), reqs: clean(r.reqs), adj: cleanAdj_(r.adj, ids, ym, r.cells), memo: cleanMemo_(r.memo, ym, 40), notes: cleanNotes_(r.notes, ids, ym), place: cleanNotes_(r.place, ids, ym), vis: cleanNotes_(r.vis, ids, ym), ot: cleanOt_(r.ot, ids, ym), dut: cleanDut_(r.dut, ids, ym), gen: !!r.gen, updatedAt: Date.now(), updatedBy: actorName_(a) };
+  m[tid] = { cells: clean(r.cells), locks: clean(r.locks), reqs: clean(r.reqs), adj: cleanAdj_(r.adj, ids, ym, r.cells), memo: cleanMemo_(r.memo, ym, 40), notes: cleanNotes_(r.notes, ids, ym), place: cleanNotes_(r.place, ids, ym), vis: cleanNotes_(r.vis, ids, ym), ot: cleanOt_(r.ot, ids, ym), otc: cleanOtc_(r.otc, r.ot, ids, ym), dut: cleanDut_(r.dut, ids, ym), gen: !!r.gen, updatedAt: Date.now(), updatedBy: actorName_(a) };
   writeData_(d);
   return { ok: true, updatedAt: m[tid].updatedAt, updatedBy: m[tid].updatedBy };
 }
@@ -949,7 +964,7 @@ function restore_(req) {
 var LEAVE_FILE_NAME = '솔안과_휴가신청.json';
 var LEAVE_FOLDER_ID = '1t30PFxfoLV706mTRANgG9iFVYFYUUxGo';   // 구글 드라이브 '3. 연차 신청서' 폴더
 var LV_LABEL = { V: '연차', H: '반차', Q: '반반차', M: '출산전후휴가', E: '기타' };
-var LV_CODE_NAME = { V: '연차(종일)', HA: '오전 반차', HP: '오후 반차', Q1: '오전 반반차(앞)', Q2: '오전 반반차(뒤)', Q3: '오후 반반차(앞)', Q4: '오후 반반차(뒤)', EX: '기타 휴가(종일)', EA: '기타 휴가(오전)', EP: '기타 휴가(오후)' };
+var LV_CODE_NAME = { EAHP: '기타 오전·오후 반차', HAEP: '오전 반차·기타 오후', V: '연차(종일)', HA: '오전 반차', HP: '오후 반차', Q1: '오전 반반차(앞)', Q2: '오전 반반차(뒤)', Q3: '오후 반반차(앞)', Q4: '오후 반반차(뒤)', EX: '기타 휴가(종일)', EA: '기타 휴가(오전)', EP: '기타 휴가(오후)' };
 var LV_AMT = { V: 1, HA: 0.5, HP: 0.5, Q1: 0.25, Q2: 0.25, Q3: 0.25, Q4: 0.25, EX: 1, EA: 0.5, EP: 0.5 };
 var LV_ST = { w1: '팀장 승인 대기', w2: '관리자 승인 대기', ok: '승인', no: '반려', drop: '철회', cx: '취소' };
 var SPIN_FAILS = 5;            // 직원 PIN을 이만큼 틀리면 그 직원만 10분 잠겨요
@@ -1052,14 +1067,34 @@ function hasLeader_(tid, name) {
   var n = String(name || '').replace(/\s/g, '');
   return leaders_().some(function (l) { return l.teamId === tid && String(l.name || '').replace(/\s/g, '') !== n; });
 }
+/* 같은 날 오전·오후로 나눠 쓴 두 휴가: 겹치지 않으면 따로 신청할 수 있고, 승인되면 한 칸으로 합쳐요
+   (오전 반차+오후 반차=V, 기타 오전+기타 오후=EX, 반차+기타=HAEP·EAHP) */
+var LV_AM = { HA: 'H', HN: 'H', EA: 'E' }, LV_PM = { HP: 'H', EP: 'E' };
+function lvHalves_(c) { if (c === 'EAHP') return { a: 'E', p: 'H' }; if (c === 'HAEP') return { a: 'H', p: 'E' }; return { a: LV_AM[c] || '', p: LV_PM[c] || '' }; }
+function lvSlot_(c) { var h = lvHalves_(c); return h.a && !h.p ? 1 : h.p && !h.a ? 2 : 3; }   // 1 오전, 2 오후, 3 하루
+function lvMerge_(prev, own) {
+  var P = lvHalves_(prev), C = lvHalves_(own);
+  if (!(C.a || C.p) || (C.a && C.p) || (C.a && P.a) || (C.p && P.p)) return null;
+  var a = C.a || P.a, p = C.p || P.p;
+  if (!a || !p) return null;
+  return a === 'H' && p === 'H' ? 'V' : a === 'E' && p === 'E' ? 'EX' : a === 'H' ? 'HAEP' : 'EAHP';
+}
 function lvDaysOf_(r) {
   if (r.kind === 'M') return null;
   return (r.days || []).map(function (x) { return x.iso; });
 }
 function lvOverlap_(a, b) {
   if (a.kind === 'M' || b.kind === 'M') return a.from <= b.to && b.from <= a.to;
-  var s = {}; lvDaysOf_(a).forEach(function (x) { s[x] = 1; });
-  return lvDaysOf_(b).some(function (x) { return s[x]; });
+  var s = {}; (a.days || []).forEach(function (x) { s[x.iso] = lvSlot_(x.code); });
+  return (b.days || []).some(function (x) { return s[x.iso] && (s[x.iso] & lvSlot_(x.code)); });
+}
+function lvSibling_(items, r, iso) {
+  for (var i = 0; i < (items || []).length; i++) {
+    var o = items[i];
+    if (o.id === r.id || o.sid !== r.sid || o.st !== 'ok') continue;
+    for (var j = 0; j < (o.applied || []).length; j++) if (o.applied[j].iso === iso) return o.applied[j];
+  }
+  return null;
 }
 function lvPublic_(r) {
   var o = copy_(r);
@@ -1147,7 +1182,7 @@ function lvCell_(d, code, prev) {
   if (/^Q[1-4]$/.test(code)) return code + 'N';
   return code;
 }
-function blankRoster_() { return { cells: {}, locks: {}, reqs: {}, adj: {}, memo: {}, notes: {}, place: {}, vis: {}, ot: {}, dut: {}, gen: false, updatedAt: 0 }; }
+function blankRoster_() { return { cells: {}, locks: {}, reqs: {}, adj: {}, memo: {}, notes: {}, place: {}, vis: {}, ot: {}, otc: {}, dut: {}, gen: false, updatedAt: 0 }; }
 function sameAbs_(a, b) { return !!a && !!b && a.from === b.from && (a.to || '') === (b.to || '') && a.why === b.why; }
 /** 승인되면 근무표에 넣어요. 바꾼 칸은 취소할 때 되돌릴 수 있게 원래 값을 기억해요 */
 function lvApply_(d, r, by, out) {
@@ -1172,8 +1207,8 @@ function lvApply_(d, r, by, out) {
       var ro = m[tid] || (m[tid] = blankRoster_());
       ro.cells = ro.cells || {}; ro.locks = ro.locks || {};
       var cells = ro.cells[r.sid] || (ro.cells[r.sid] = {}), locks = ro.locks[r.sid] || (ro.locks[r.sid] = {});
-      var prev = cells[x.iso] || '', code = /^E[XAP]$/.test(x.code) ? x.code : lvCell_(d, x.code, prev);
-      var ap = { iso: x.iso, tid: tid, prev: prev, pl: locks[x.iso] ? 1 : 0, code: code };
+      var prev = cells[x.iso] || '', mg = lvMerge_(prev, x.code), code = mg || (/^E[XAP]$/.test(x.code) ? x.code : lvCell_(d, x.code, prev));
+      var ap = { iso: x.iso, tid: tid, prev: prev, pl: locks[x.iso] ? 1 : 0, code: code, own: x.code };
       if (r.kind === 'E' && r.etc) {   // 기타 휴가 내용은 그 칸의 메모로 남겨요 (원래 메모는 취소할 때 되돌려요)
         ro.notes = ro.notes || {};
         var nts = ro.notes[r.sid] || (ro.notes[r.sid] = {});
@@ -1191,7 +1226,7 @@ function lvApply_(d, r, by, out) {
   histAdd_(hist);
 }
 /** 취소되면 근무표에서 빼요. 그 사이에 누가 그 칸을 직접 바꿨으면 그 칸은 그대로 둬요 */
-function lvRevert_(d, r, by, out) {
+function lvRevert_(d, r, by, out, items) {
   var now = Date.now(), hist = [], seen = {}, kept = 0;
   if (r.kind === 'M') {
     var L = findStaff_(d, r.sid);
@@ -1206,9 +1241,17 @@ function lvRevert_(d, r, by, out) {
   } else {
     (r.applied || []).forEach(function (x) {
       var ym = x.iso.slice(0, 7), ro = (d.sched[ym] || {})[x.tid], key = ym + '|' + x.tid;
-      var cells = ro && ro.cells && ro.cells[r.sid];
-      if (!cells || cells[x.iso] !== x.code) { kept++; return; }
+      var cells = ro && ro.cells && ro.cells[r.sid], cur = cells ? cells[x.iso] : undefined;
+      // 같은 날 다른 휴가가 이 휴가 위에 합쳐졌으면(예: 기타 오전 + 오후 반차) 그 휴가 몫만 남겨요
+      var sib = cells && cur !== x.code ? lvSibling_(items, r, x.iso) : null;
+      if (!cells || (cur !== x.code && !(sib && sib.code === cur))) { kept++; return; }
       if (!seen[key]) { seen[key] = 1; hist.push({ k: 'r|' + key, team: x.tid, label: ((d.teams[x.tid] || {}).name || '팀') + ' ' + ymLabel_(ym) + ' 근무표', prev: copy_(ro), by: by, nm: true }); }
+      if (sib && cur !== x.code) {
+        cells[x.iso] = sib.own || cur; sib.code = cells[x.iso]; sib.prev = x.prev; sib.pl = x.pl;
+        if (sib.note !== undefined && x.note !== undefined && sib.pn === x.note) sib.pn = x.pn || '';
+        if (x.note !== undefined && ro.notes && ro.notes[r.sid] && ro.notes[r.sid][x.iso] === x.note) { if (x.pn) ro.notes[r.sid][x.iso] = x.pn; else delete ro.notes[r.sid][x.iso]; if (!Object.keys(ro.notes[r.sid]).length) delete ro.notes[r.sid]; }
+        return;
+      }
       if (x.prev) cells[x.iso] = x.prev; else delete cells[x.iso];
       if (!Object.keys(cells).length) delete ro.cells[r.sid];
       var locks = (ro.locks || (ro.locks = {}))[r.sid] || {};
@@ -1265,7 +1308,7 @@ function leaveAct_(req) {
       r.st = 'no'; r.done = { by: by, at: now, why: why }; lvLog_(r, by, '반려' + (why ? ': ' + why : '')); pdf = true;
     } else if (act === 'cancel') {
       if (r.st !== 'ok') return stale;
-      kept = lvRevert_(d, r, by + ' (휴가 취소)', out);
+      kept = lvRevert_(d, r, by + ' (휴가 취소)', out, L.items);
       r.st = 'cx'; r.done = { by: by, at: now, why: why || (r.cxq && r.cxq.why) || '' };
       lvLog_(r, by, (r.cxq ? '취소 요청 수락 · ' : '') + '취소 · 근무표에서 뺌' + (kept ? ' (직접 고친 ' + kept + '칸은 그대로 둠)' : '') + (why ? ': ' + why : ''));
       delete r.cxq;
