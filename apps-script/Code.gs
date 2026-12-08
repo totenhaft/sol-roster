@@ -204,7 +204,7 @@ function pinsInfo_(d) {
 }
 
 /* ---------- actions ---------- */
-var VERSION = 30;
+var VERSION = 31;
 function statusOf_(d, p) {
   return {
     ok: true, version: VERSION, hasAdmin: !!p.ADMIN_PIN, viewPin: !!p.VIEW_PIN, clinic: d.config.clinic,
@@ -527,6 +527,7 @@ function saveTeam_(req) {
       dt: cleanDt_(p.dt),   // 요일별 평소 근무시간 {요일:{e,l}}
       leave0: p.leave0 && p.leave0.y ? { y: int_(p.leave0.y, 2000, 2100), d: Math.max(0, Math.min(400, Math.round(Number(p.leave0.d || 0) * 4) / 4)) } : null,
       hire: /^\d{4}-\d{2}-\d{2}$/.test(String(p.hire || '')) ? String(p.hire) : '',   // 입사일: 연차 기준일
+      out: /^\d{4}-\d{2}-\d{2}$/.test(String(p.out || '')) ? String(p.out) : '',     // 퇴사: 마지막 근무일 (명단에 남겨 근무 기록을 지키고, 다음 날부터 빠져요)
       abs: cleanAbs_(p.abs), post: str_(p.post, 20),
       // 원장출근 줄: 숨김, 숨겨도 보이는 요일, 시간 표시 끄기
       pt: !!p.pt,   // 파트타임: 근무표에서 정한 날만 출근, 자동 생성에서 빠져요
@@ -1120,6 +1121,7 @@ function leaveSubmit_(req) {
     var n = dayDiff_(from, to) + 1;
     if (n > 150) return { ok: false, error: 'bad_request', message: '한 번에 150일까지 신청할 수 있어요.' };
     r.from = from; r.to = to; r.amount = n; r.days = [];
+    if (S.p.out && to > S.p.out) return { ok: false, error: 'bad_request', message: '마지막 근무일(' + S.p.out + ') 뒤로는 휴가를 신청할 수 없어요.' };
   } else {
     var allow = kind === 'V' ? ['V'] : kind === 'H' ? ['HA', 'HP'] : kind === 'E' ? (r.ded ? ['V', 'HA', 'HP'] : ['EX', 'EA', 'EP']) : ['Q1', 'Q2', 'Q3', 'Q4'], seen = {};
     var days = (Array.isArray(x.days) ? x.days : []).filter(function (e) {
@@ -1130,6 +1132,7 @@ function leaveSubmit_(req) {
     if ((kind === 'H' || kind === 'Q') && days.length !== 1) return { ok: false, error: 'bad_request', message: '반차·반반차는 하루씩 신청하세요.' };
     if (days.length > 31 || dayDiff_(days[0].iso, days[days.length - 1].iso) > 62) return { ok: false, error: 'bad_request', message: '한 번에 31일까지 신청할 수 있어요.' };
     r.days = days; r.from = days[0].iso; r.to = days[days.length - 1].iso;
+    if (S.p.out && r.to > S.p.out) return { ok: false, error: 'bad_request', message: '마지막 근무일(' + S.p.out + ') 뒤로는 휴가를 신청할 수 없어요.' };
     r.amount = days.reduce(function (t, e) { return t + (LV_AMT[e.code] || 0); }, 0);
     var rm = Number(x.remain);
     r.remain = isFinite(rm) && x.remain !== null && x.remain !== '' ? Math.round(rm * 100) / 100 : null;
